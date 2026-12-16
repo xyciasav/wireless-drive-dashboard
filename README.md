@@ -14,7 +14,9 @@ Copy this directory to the Docker host that Portainer manages. From that directo
 docker build -t wireless-dashboard:local .
 ```
 
-In Portainer on that Docker Standalone environment, open **Stacks → Add stack** and upload `compose.yaml` or paste it into the web editor. Deploy the stack, then open `http://YOUR_DOCKER_HOST_IP:8080` from a device on your home network. Use the same Docker host for the build and stack. If port 8080 is busy, change the first port number in the Compose file.
+In Portainer on that Docker Standalone environment, open **Stacks → Add stack** and upload `compose.yaml` or paste it into the web editor. Use the same Docker host for the build and stack.
+
+After deploying either stack, open `http://YOUR_DOCKER_HOST_IP:8097` on your home network. To choose a different host port, set `DASHBOARD_HOST_PORT` in Portainer and use that port in the browser address.
 
 The `wireless-data` Docker volume stores the SQLite database. Keep it when replacing the container. The dashboard is intended for a trusted home LAN. The dashboard uses HTTP without sign-in, so anyone who can reach the port can view and upload snapshots. Keep it off internet-facing routes.
 

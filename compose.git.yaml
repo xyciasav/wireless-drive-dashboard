@@ -3,7 +3,7 @@ services:
     build: .
     image: wireless-dashboard:local
     ports:
-      - "8080:8080"
+      - "${DASHBOARD_HOST_PORT:-8097}:8080"
     volumes:
       - wireless-data:/data
     restart: unless-stopped
