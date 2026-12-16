@@ -1,0 +1,12 @@
+services:
+  wireless-dashboard:
+    build: .
+    image: wireless-dashboard:local
+    ports:
+      - "8080:8080"
+    volumes:
+      - wireless-data:/data
+    restart: unless-stopped
+
+volumes:
+  wireless-data:

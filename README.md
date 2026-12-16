@@ -1,0 +1,29 @@
+# Wireless Awareness Drive Archive
+
+This dashboard accepts CSV snapshots from Wireless Awareness and stores them in SQLite on your Docker host. It has no external service dependencies during use.
+
+## Deploy with Portainer
+
+To deploy from GitHub on Docker Standalone, select **Stacks → Add stack → Git repository** in Portainer. Enter the repository URL, use `refs/heads/main` as the reference, and set the Compose path to `compose.git.yaml`. Enable authentication for the private repository and use a GitHub credential that can read it. This stack builds the image from the repository's Dockerfile.
+
+### Deploy from a locally built image
+
+Copy this directory to the Docker host that Portainer manages. From that directory on the host, build the image:
+
+```sh
+docker build -t wireless-dashboard:local .
+```
+
+In Portainer on that Docker Standalone environment, open **Stacks → Add stack** and upload `compose.yaml` or paste it into the web editor. Deploy the stack, then open `http://YOUR_DOCKER_HOST_IP:8080` from a device on your home network. Use the same Docker host for the build and stack. If port 8080 is busy, change the first port number in the Compose file.
+
+The `wireless-data` Docker volume stores the SQLite database. Keep it when replacing the container. The dashboard is intended for a trusted home LAN. The dashboard uses HTTP without sign-in, so anyone who can reach the port can view and upload snapshots. Keep it off internet-facing routes.
+
+## Import and explore
+
+1. End a drive and tap **Save snapshot** in Wireless Awareness. Choose **Include names** if you want name search and comparisons.
+2. Open the dashboard on your phone or PC and choose **Import CSV files**. Select one or more exports from Downloads.
+3. Select a snapshot for its readings and signal-strength distribution. Click a name under **Names across snapshots** for its strongest saved reading in each matching export.
+
+The importer recognizes the app's timestamped filenames and uses the upload time for other filenames. It skips byte-identical files already in the archive. Snapshots can overlap and can reuse broadcast names. The CSV carries one latest RSSI and a sample count per observation, so the graphs describe saved observations and comparisons across exports.
+
+For a local preview without Docker, run `python server.py` in this directory and open `http://127.0.0.1:8080`.

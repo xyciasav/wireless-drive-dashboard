@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wireless Awareness · Drive archive</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header><div class="shell masthead"><span class="mark" aria-hidden="true">◉</span><span>Wireless Awareness</span></div></header>
+  <main class="shell">
+    <section class="intro">
+      <div><h1>Drive archive</h1><p>Import snapshots from your phone and see what you heard on each drive.</p></div>
+      <form id="upload">
+        <label class="button" for="files">Import CSV files</label>
+        <input id="files" type="file" accept=".csv,text/csv" multiple>
+        <p id="import-status" role="status"></p>
+      </form>
+    </section>
+    <section class="metrics" aria-label="Archive totals">
+      <article><span>Snapshots</span><strong id="snapshot-count">0</strong></article>
+      <article><span>Observation rows</span><strong id="row-count">0</strong></article>
+      <article><span>Equipment hints</span><strong id="hint-count">0</strong></article>
+    </section>
+    <section class="panel">
+      <div class="section-head"><h2>Observations by snapshot</h2><div class="legend"><span class="wifi">Wi-Fi</span><span class="ble">Bluetooth LE</span><span class="classic">Classic</span></div></div>
+      <canvas id="timeline" role="img" aria-label="Stacked radio counts for up to 18 recent snapshots"></canvas>
+      <p class="note">Each bar is one export. The same reading can appear in more than one export.</p>
+    </section>
+    <div class="workspace">
+      <section class="panel snapshots">
+        <h2>Snapshots</h2>
+        <div id="snapshots" class="snapshot-list"></div>
+      </section>
+      <section class="panel">
+        <h2 id="snapshot-title">Snapshot details</h2>
+        <p id="snapshot-meta" class="note">Select an export to see its readings.</p>
+        <canvas id="signal-chart" role="img" aria-label="Last signal-strength readings grouped by dBm"></canvas>
+        <label class="search">Filter this snapshot <input id="reading-search" type="search" placeholder="Name, radio, or equipment hint"></label>
+        <p class="note" id="reading-count"></p>
+        <div class="table-wrap"><table><thead><tr><th>Broadcast</th><th>Radio</th><th>RSSI</th><th>Age</th><th>Samples</th></tr></thead><tbody id="readings"></tbody></table></div>
+        <div class="pager"><button id="previous" type="button">Previous</button><button id="next" type="button">Next</button></div>
+      </section>
+    </div>
+    <section class="panel">
+      <div class="section-head"><h2>Names across snapshots</h2><label class="search">Search names <input id="name-search" type="search" placeholder="Try My VW"></label></div>
+      <p class="note">Grouped by broadcast name and radio. Names can be shared by several transmitters.</p>
+      <div class="table-wrap"><table><thead><tr><th>Broadcast</th><th>Radio</th><th>Snapshots</th><th>Rows</th><th>Strongest reading</th><th>Latest snapshot</th></tr></thead><tbody id="names"></tbody></table></div>
+      <div id="name-detail" hidden>
+        <h2 id="name-history-title"></h2>
+        <canvas id="name-history-chart" role="img" aria-label="Strongest saved signal reading for this name by snapshot"></canvas>
+        <p class="note" id="name-history-note" role="status"></p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
