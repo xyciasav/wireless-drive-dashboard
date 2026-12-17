@@ -11,7 +11,7 @@
   <header><div class="shell masthead"><span class="mark" aria-hidden="true">◉</span><span>Wireless Awareness</span></div></header>
   <main class="shell">
     <section class="intro">
-      <div><h1>Drive archive</h1><p>Import snapshots from your phone and see what you heard on each drive.</p></div>
+      <div><h1>Drive archive</h1><p>Import snapshots from your phone and see what you heard on each drive.</p><a class="inventory-link" href="#inventory">Review new signals ↓</a></div>
       <form id="upload">
         <label class="button" for="files">Import CSV files</label>
         <input id="files" type="file" accept=".csv,text/csv" multiple>
@@ -43,12 +43,35 @@
         <div class="pager"><button id="previous" type="button">Previous</button><button id="next" type="button">Next</button></div>
       </section>
     </div>
-    <section class="panel">
-      <div class="section-head"><h2>Names across snapshots</h2><label class="search">Search names <input id="name-search" type="search" placeholder="Try My VW"></label></div>
-      <p class="note">Grouped by broadcast name and radio. Names can be shared by several transmitters.</p>
-      <div class="table-wrap"><table><thead><tr><th>Broadcast</th><th>Radio</th><th>Snapshots</th><th>Rows</th><th>Strongest reading</th><th>Latest snapshot</th></tr></thead><tbody id="names"></tbody></table></div>
+    <section class="panel" id="inventory">
+      <div class="section-head"><h2>Signal inventory</h2><label class="search">Search names or aliases <input id="name-search" type="search" placeholder="Try My VW"></label></div>
+      <div class="filters">
+        <label class="search">Show <select id="signal-view">
+          <option value="new">New in selected snapshot</option><option value="review">Needs review</option>
+          <option value="saved">Saved</option><option value="known">Known</option>
+          <option value="ignored">Ignored</option><option value="all">All</option>
+        </select></label>
+        <label class="search">Device type <select id="signal-type"><option value="">All types</option></select></label>
+      </div>
+      <p class="note" id="inventory-count"></p>
+      <p class="note">Types are inferred from the app hint or broadcast name. Names are grouped by radio.</p>
+      <div class="table-wrap"><table><thead><tr><th>Broadcast</th><th>Type</th><th>Radio</th><th>Snapshots</th><th>Strongest reading</th><th>Latest snapshot</th></tr></thead><tbody id="names"></tbody></table></div>
+      <div class="pager"><button id="inventory-previous" type="button">Previous</button><button id="inventory-next" type="button">Next</button></div>
       <div id="name-detail" hidden>
         <h2 id="name-history-title"></h2>
+        <p class="note" id="name-evidence"></p>
+        <form id="signal-edit" class="filters">
+          <label class="search">Personal name <input id="signal-alias" type="text" maxlength="80"></label>
+          <label class="search">Status <select id="signal-state">
+            <option value="review">Needs review</option><option value="saved">Saved</option>
+            <option value="known">Known</option><option value="ignored">Ignored</option>
+          </select></label>
+          <button class="button" type="submit">Save changes</button>
+        </form>
+        <p class="note" id="signal-status" role="status"></p>
+        <h2 class="presence-heading">Snapshot map</h2>
+        <div id="presence-map" class="presence-map"></div>
+        <p class="note">Blue means heard in that import. The map shows the last 24 snapshots.</p>
         <canvas id="name-history-chart" role="img" aria-label="Strongest saved signal reading for this name by snapshot"></canvas>
         <p class="note" id="name-history-note" role="status"></p>
       </div>

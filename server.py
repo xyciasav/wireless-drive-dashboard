@@ -15,6 +15,17 @@ ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("DASHBOARD_DATA", ROOT / "data"))
 MAX_BYTES = 4 * 1024 * 1024
 RADIOS = {"BLE", "WIFI", "CLASSIC"}
+SIGNAL_STATES = {"review", "saved", "known", "ignored"}
+TYPE_PATTERNS = (
+    ("Camera", r"camera|dashcam|\bviofo\b|\bblackvue\b|\bthinkware\b|\bgopro\b"),
+    ("Vehicle equipment", r"infotainment|car audio|carplay|hotspot.*chevrolet|chevrolet.*hotspot|diagnostic adapter|\bvolkswagen ble service\b|^my[ -]+vw\b|^(?:my)?chevrolet[ -]?[a-f0-9]+$|^direct-[a-z0-9]+-car[ -]"),
+    ("Phone or tablet", r"\biphone\b|\bipad\b|\bgalaxy (?:s\d|tab)|\bpixel[ _-]+\d"),
+    ("Computer", r"computer|windows pc|\bmacbook\b|\bthinkpad\b|\bchromebook\b|^(?:desktop|laptop)-"),
+    ("Audio", r"\bairpods\b|\bsoundlink\b|\bspeaker\b|\bheadphones\b|\bjbl (?:flip|charge)\b"),
+    ("Wearable", r"\b(?:apple watch|galaxy watch|fitbit)"),
+    ("Printer", r"\bprinter\b|\b(?:officejet|deskjet|laserjet|ecotank|pixma)\b"),
+    ("TV or streaming", r"\b(?:roku|chromecast|fire tv|apple tv)\b"),
+)
 FIELDS = {"observation", "radio", "rssi_dbm", "age_seconds", "sample_count"}
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -54,6 +65,13 @@ def initialize():
             );
             CREATE INDEX IF NOT EXISTS readings_snapshot ON readings(snapshot_id);
             CREATE INDEX IF NOT EXISTS readings_name ON readings(name_key, radio);
+            CREATE TABLE IF NOT EXISTS signal_labels (
+                name_key TEXT NOT NULL,
+                radio TEXT NOT NULL,
+                alias TEXT NOT NULL DEFAULT '',
+                state TEXT NOT NULL DEFAULT 'review',
+                PRIMARY KEY (name_key, radio)
+            );
         """)
 
 
@@ -112,6 +130,56 @@ def import_snapshot(db, filename, payload):
     return {"id": snapshot_id, "duplicate": False}
 
 
+def signal_type(name, hint):
+    for text, field in ((hint, "App hint"), (name, "Broadcast name")):
+        for category, pattern in TYPE_PATTERNS:
+            if re.search(pattern, text.replace("_", " "), re.IGNORECASE):
+                return {"type": category, "evidence": f"{field} · {text}"}
+    return {"type": "Unknown", "evidence": hint or ""}
+
+
+def inventory(db, params):
+    query = params.get("q", [""])[0].casefold()[:150]
+    view = params.get("view", ["review"])[0]
+    category = params.get("type", [""])[0]
+    snapshot = params.get("snapshot", [""])[0]
+    focus = db.execute("SELECT id, captured_at FROM snapshots WHERE id = ?", (snapshot,)).fetchone()
+    rows = db.execute("""
+        SELECT MIN(r.name) AS name, r.name_key, r.radio, MAX(r.hint) AS hint,
+               COUNT(DISTINCT r.snapshot_id) AS snapshots, COUNT(*) AS rows,
+               MAX(r.rssi) AS strongest, MIN(s.captured_at) AS first_snapshot,
+               MAX(s.captured_at) AS latest_snapshot, MAX(s.id = ?) AS in_focus,
+               COALESCE(l.alias, '') AS alias, COALESCE(l.state, 'review') AS state
+        FROM readings r JOIN snapshots s ON r.snapshot_id = s.id
+        LEFT JOIN signal_labels l ON r.name_key = l.name_key AND r.radio = l.radio
+        WHERE r.name_key <> ''
+        GROUP BY r.name_key, r.radio
+        ORDER BY latest_snapshot DESC, name
+    """, (focus["id"] if focus else None,))
+    results = []
+    types = {}
+    for raw in rows:
+        row = dict(raw)
+        row["new"] = bool(focus and row["in_focus"] and row["first_snapshot"] == focus["captured_at"])
+        if view == "new":
+            if row["state"] != "review" or not row["new"]:
+                continue
+        elif view != "all" and row["state"] != view:
+            continue
+        if query not in row["name_key"] and query not in row["alias"].casefold():
+            continue
+        row.update(signal_type(row["name"], row["hint"]))
+        types[row["type"]] = types.get(row["type"], 0) + 1
+        if not category or category == row["type"]:
+            results.append(row)
+    try:
+        page = max(0, int(params.get("page", ["0"])[0]))
+    except ValueError:
+        page = 0
+    page = min(page, max(0, (len(results) - 1) // 100))
+    return {"items": results[page * 100:(page + 1) * 100], "total": len(results), "types": types, "page": page}
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
     def send_data(self, status, content_type, data):
         self.send_response(status)
@@ -147,6 +215,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     FROM readings WHERE snapshot_id = ?
                     ORDER BY rssi IS NULL, rssi DESC
                 """, (int(url.path.rsplit("/", 1)[1]),))
+            elif url.path == "/api/inventory":
+                self.send_json(200, inventory(db, parse_qs(url.query)))
+                return
             elif url.path == "/api/names":
                 query = parse_qs(url.query).get("q", [""])[0].casefold()[:150]
                 rows = db.execute("""
@@ -170,10 +241,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             else:
                 self.send_json(404, {"error": "Page not found."})
                 return
-            self.send_json(200, [dict(row) for row in rows])
+            data = [dict(row) for row in rows]
+            if url.path.startswith("/api/snapshots/"):
+                for row in data:
+                    row.update(signal_type(row["name"], row["hint"]))
+            self.send_json(200, data)
 
     def do_POST(self):
-        if urlsplit(self.path).path != "/api/snapshots":
+        path = urlsplit(self.path).path
+        if path == "/api/signal-label":
+            self.save_signal_label()
+            return
+        if path != "/api/snapshots":
             self.send_json(404, {"error": "Page not found."})
             return
         if self.headers.get_content_type() != "text/csv":
@@ -194,6 +273,32 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": str(error)})
             return
         self.send_json(200 if result["duplicate"] else 201, result)
+
+    def save_signal_label(self):
+        if self.headers.get_content_type() != "application/json":
+            self.send_json(415, {"error": "Send a JSON label."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 16_384:
+                raise ValueError
+            payload = json.loads(self.rfile.read(length))
+            name = payload["name"].strip().casefold()
+            radio, state, alias = payload["radio"], payload["state"], payload["alias"].strip()
+            if not name or len(name) > 4096 or radio not in RADIOS or state not in SIGNAL_STATES or len(alias) > 80:
+                raise ValueError
+        except (ValueError, TypeError, AttributeError, KeyError):
+            self.send_json(400, {"error": "Invalid signal label."})
+            return
+        with closing(connect()) as db, db:
+            if not db.execute("SELECT 1 FROM readings WHERE name_key = ? AND radio = ?", (name, radio)).fetchone():
+                self.send_json(404, {"error": "Signal name is no longer available."})
+                return
+            db.execute("""
+                INSERT INTO signal_labels(name_key, radio, alias, state) VALUES (?, ?, ?, ?)
+                ON CONFLICT(name_key, radio) DO UPDATE SET alias = excluded.alias, state = excluded.state
+            """, (name, radio, alias, state))
+        self.send_json(200, {"alias": alias, "state": state})
 
 
 if __name__ == "__main__":

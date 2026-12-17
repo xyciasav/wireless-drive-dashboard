@@ -2,6 +2,7 @@ services:
   wireless-dashboard:
     build: .
     image: wireless-dashboard:local
+    pull_policy: build
     ports:
       - "${DASHBOARD_HOST_PORT:-8097}:8080"
     volumes:

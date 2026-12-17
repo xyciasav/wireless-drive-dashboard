@@ -11,6 +11,8 @@ let page = 0;
 const pageSize = 100;
 let nameHistory = [];
 let historyRequest = 0;
+let inventoryPage = 0;
+let activeSignal = null;
 
 async function request(path, options) {
   const response = await fetch(path, options);
@@ -125,7 +127,7 @@ function renderReadings() {
   byId("next").disabled = start + pageSize >= filtered.length;
   byId("reading-count").textContent = filtered.length ? `Rows ${number(start + 1)}–${number(Math.min(start + pageSize, filtered.length))} of ${number(filtered.length)} · RSSI in dBm` : "";
   tableRows("readings", filtered.slice(start, start + pageSize).map((row) => [
-    [row.name || "Unnamed or redacted", row.hint], radioName[row.radio], row.rssi ?? "—",
+    [row.name || "Unnamed or redacted", [row.type, row.hint].filter(Boolean).join(" · ")], radioName[row.radio], row.rssi ?? "—",
     row.age + " s", number(row.samples)
   ]), "No matching readings.");
 }
@@ -146,6 +148,7 @@ function renderSnapshots() {
 async function selectSnapshot(snapshot) {
   const generation = ++detailRequest;
   selected = snapshot.id;
+  inventoryPage = 0;
   renderSnapshots();
   const rows = await request("/api/snapshots/" + snapshot.id);
   if (generation !== detailRequest) return;
@@ -155,6 +158,7 @@ async function selectSnapshot(snapshot) {
   byId("snapshot-meta").textContent = snapshot.filename + " · Last readings by signal strength";
   renderReadings();
   draw();
+  await loadNames();
 }
 
 let nameRequest = 0;
@@ -163,26 +167,62 @@ async function showName(item) {
   const query = new URLSearchParams({ name: item.name, radio: item.radio });
   const points = await request("/api/name-history?" + query);
   if (generation !== historyRequest) return;
+  activeSignal = item;
   nameHistory = points.reverse().map((point) => ({
     ...point, ordinal: snapshots.length - snapshots.findIndex((snapshot) => snapshot.id === point.id)
   }));
   byId("name-detail").hidden = false;
-  byId("name-history-title").textContent = item.name + " · " + radioName[item.radio];
+  byId("name-history-title").textContent = (item.alias || item.name) + " · " + radioName[item.radio];
+  byId("name-evidence").textContent = [item.alias ? item.name : "", item.type, item.evidence].filter(Boolean).join(" · ");
+  byId("signal-alias").value = item.alias;
+  byId("signal-state").value = item.state;
+  byId("signal-status").textContent = "";
+  const heard = new Map(points.map((point) => [point.id, point]));
+  const map = byId("presence-map");
+  map.replaceChildren();
+  snapshots.slice(0, 24).reverse().forEach((snapshot) => {
+    const index = snapshots.length - snapshots.findIndex((entry) => entry.id === snapshot.id);
+    const reading = heard.get(snapshot.id);
+    const button = make("button", "#" + index, map);
+    button.type = "button";
+    button.classList.toggle("heard", !!reading);
+    const detail = reading ? `heard · ${reading.rows} rows` : "no matching row";
+    button.title = date(snapshot.captured_at) + " · " + detail;
+    button.setAttribute("aria-label", `Snapshot ${index}, ${button.title}`);
+    button.addEventListener("click", () => selectSnapshot(snapshot).catch(report));
+  });
   byId("name-history-note").textContent = "Strongest saved RSSI in each matching snapshot (dBm). The app exports the latest reading for each row.";
   draw();
 }
 
 async function loadNames() {
   const generation = ++nameRequest;
-  const query = byId("name-search").value.trim();
-  const names = await request("/api/names?q=" + encodeURIComponent(query));
+  const type = byId("signal-type").value;
+  const params = new URLSearchParams({
+    q: byId("name-search").value.trim(), view: byId("signal-view").value,
+    type, snapshot: selected ?? "", page: inventoryPage
+  });
+  const result = await request("/api/inventory?" + params);
   if (generation !== nameRequest) return;
-  tableRows("names", names.map((item) => {
-    const button = make("button", item.name);
+  inventoryPage = result.page;
+  const select = byId("signal-type");
+  select.replaceChildren();
+  make("option", "All types", select).value = "";
+  const categories = new Set(Object.keys(result.types));
+  if (type) categories.add(type);
+  for (const category of [...categories].sort()) {
+    make("option", `${category} (${result.types[category] || 0})`, select).value = category;
+  }
+  select.value = type;
+  byId("inventory-count").textContent = result.total ? `${number(result.total)} matching names` : "";
+  byId("inventory-previous").disabled = inventoryPage === 0;
+  byId("inventory-next").disabled = (inventoryPage + 1) * 100 >= result.total;
+  tableRows("names", result.items.map((item) => {
+    const button = make("button", item.alias || item.name);
     button.type = "button";
     button.className = "name-link";
     button.addEventListener("click", () => showName(item).catch(report));
-    return [button, radioName[item.radio], number(item.snapshots), number(item.rows),
+    return [button, [item.type, item.new ? "New in selected snapshot" : ""], radioName[item.radio], number(item.snapshots),
       item.strongest === null ? "—" : item.strongest + " dBm", date(item.latest_snapshot)];
   }), "No named broadcasts match this search.");
 }
@@ -197,7 +237,7 @@ async function refresh(preferred) {
     ["hint-count", snapshots.reduce((sum, item) => sum + item.hints, 0)]
   ]) byId(id).textContent = number(value);
   const snapshot = snapshots.find((item) => item.id === preferred) || snapshots[0];
-  await Promise.all([snapshot ? selectSnapshot(snapshot) : Promise.resolve(), loadNames()]);
+  await (snapshot ? selectSnapshot(snapshot) : loadNames());
   renderSnapshots();
   draw();
 }
@@ -233,7 +273,38 @@ byId("next").addEventListener("click", () => { page++; renderReadings(); });
 let searchTimer;
 byId("name-search").addEventListener("input", () => {
   clearTimeout(searchTimer);
+  inventoryPage = 0;
   searchTimer = setTimeout(() => loadNames().catch(report), 180);
+});
+for (const id of ["signal-view", "signal-type"]) {
+  byId(id).addEventListener("change", () => { inventoryPage = 0; loadNames().catch(report); });
+}
+byId("inventory-previous").addEventListener("click", () => { inventoryPage--; loadNames().catch(report); });
+byId("inventory-next").addEventListener("click", () => { inventoryPage++; loadNames().catch(report); });
+byId("signal-edit").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const item = activeSignal;
+  if (!item) return;
+  const button = event.submitter;
+  if (button) button.disabled = true;
+  try {
+    const result = await request("/api/signal-label", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: item.name, radio: item.radio, alias: byId("signal-alias").value, state: byId("signal-state").value
+      })
+    });
+    if (item === activeSignal) {
+      Object.assign(item, result);
+      byId("name-history-title").textContent = (item.alias || item.name) + " · " + radioName[item.radio];
+      byId("signal-status").textContent = "Saved.";
+    }
+    await loadNames();
+  } catch (error) {
+    byId("signal-status").textContent = error.message;
+  } finally {
+    if (button) button.disabled = false;
+  }
 });
 window.addEventListener("resize", draw);
 renderReadings();

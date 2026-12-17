@@ -24,7 +24,9 @@ The `wireless-data` Docker volume stores the SQLite database. Keep it when repla
 
 1. End a drive and tap **Save snapshot** in Wireless Awareness. Choose **Include names** if you want name search and comparisons.
 2. Open the dashboard on your phone or PC and choose **Import CSV files**. Select one or more exports from Downloads.
-3. Select a snapshot for its readings and signal-strength distribution. Click a name under **Names across snapshots** for its strongest saved reading in each matching export.
+3. Select a snapshot for its readings and signal-strength distribution. **Signal inventory** starts with unreviewed names first heard in the selected snapshot, based on the exports currently imported.
+4. Filter by inferred device type or search by broadcast name. Open a name to see the evidence, give it a personal alias, or set its status to **Saved**, **Known**, or **Ignored**. These statuses are stored in the same SQLite database and removed from the default review view.
+5. Open a name's snapshot map to see which of the last 24 exports contained it. Select a square to review that export. The signal chart shows its strongest saved reading in each matching export. CSV exports contain no coordinates.
 
 The importer recognizes the app's timestamped filenames and uses the upload time for other filenames. It skips byte-identical files already in the archive. Snapshots can overlap and can reuse broadcast names. The CSV carries one latest RSSI and a sample count per observation, so the graphs describe saved observations and comparisons across exports.
 
