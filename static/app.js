@@ -126,14 +126,17 @@ function draw() {
 
 function renderReadings() {
   const query = byId("reading-search").value.trim().toLowerCase();
-  const filtered = readings.filter((row) => [row.name, row.radio, radioName[row.radio], row.hint]
-    .some((field) => field.toLowerCase().includes(query)));
+  const showMuted = byId("show-phone-muted").checked;
+  const filtered = readings.filter((row) => (showMuted || row.phone_state !== "ignored") &&
+    [row.name, row.radio, radioName[row.radio], row.hint].some((field) => field.toLowerCase().includes(query)));
   const start = page * pageSize;
   byId("previous").disabled = page === 0;
   byId("next").disabled = start + pageSize >= filtered.length;
   byId("reading-count").textContent = filtered.length ? `Rows ${number(start + 1)}–${number(Math.min(start + pageSize, filtered.length))} of ${number(filtered.length)} · RSSI in dBm` : "";
   tableRows("readings", filtered.slice(start, start + pageSize).map((row) => [
-    [row.name || "Unnamed or redacted", [row.type, row.hint].filter(Boolean).join(" · ")], radioName[row.radio], row.rssi ?? "—",
+    [row.name || "Unnamed or redacted", [row.type, row.hint,
+      { ignored: "Phone mute", saved: "Phone watch" }[row.phone_state]].filter(Boolean).join(" · ")],
+    radioName[row.radio], row.rssi ?? "—",
     row.age + " s", number(row.samples)
   ]), "No matching readings.");
 }
@@ -352,6 +355,7 @@ byId("files").addEventListener("change", async (event) => {
   refresh(latest).catch(report);
 });
 byId("reading-search").addEventListener("input", () => { page = 0; renderReadings(); });
+byId("show-phone-muted").addEventListener("change", () => { page = 0; renderReadings(); });
 byId("previous").addEventListener("click", () => { page--; renderReadings(); });
 byId("next").addEventListener("click", () => { page++; renderReadings(); });
 let searchTimer;
@@ -435,7 +439,8 @@ async function loadRules() {
   for (const rule of data.rules) {
     const row = make("div", undefined, list);
     row.className = "rule-entry";
-    const match = rule.field === "type" ? rule.value : `Name contains “${rule.value}”`;
+    const match = rule.field === "type" ? rule.value :
+      `${rule.field === "regex" ? "Name matches" : "Name contains"} “${rule.value}”`;
     make("span", `${match} → ${rule.state === "ignored" ? "Ignore" : "Mark Known"}`, row);
     const remove = make("button", "Remove", row);
     remove.className = "name-link";
@@ -455,15 +460,17 @@ async function loadRules() {
 }
 
 byId("rule-field").addEventListener("change", () => {
-  const matchName = byId("rule-field").value === "name";
-  byId("rule-name-field").hidden = !matchName;
-  byId("rule-type-field").hidden = matchName;
+  const field = byId("rule-field").value;
+  for (const option of ["name", "type", "regex"]) {
+    byId(`rule-${option}-field`).hidden = field !== option;
+  }
 });
 
 byId("rule-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const field = byId("rule-field").value;
-  const value = byId(field === "name" ? "rule-name" : "rule-type").value.trim();
+  const input = byId(`rule-${field}`);
+  const value = input.value.trim();
   if (!value) {
     byId("rule-status").textContent = "Enter text to match or choose a device type.";
     return;
@@ -471,7 +478,7 @@ byId("rule-form").addEventListener("submit", async (event) => {
   if (event.submitter) event.submitter.disabled = true;
   try {
     const result = await postRule("/api/triage-rules", { field, value, state: byId("rule-action").value });
-    if (field === "name" && result.created) byId("rule-name").value = "";
+    if (field !== "type" && result.created) input.value = "";
     await loadRules();
     byId("rule-status").textContent = result.created ? "Rule saved for future imports." : "That rule already exists.";
   } catch (error) {
@@ -496,6 +503,43 @@ byId("rules-apply").addEventListener("click", async (event) => {
   }
 });
 
+async function loadPhoneRules() {
+  const rules = await request("/api/phone-rules");
+  byId("phone-rule-summary").textContent = `Phone rules (${number(rules.length)})`;
+  const list = byId("phone-rule-list");
+  list.replaceChildren();
+  for (const rule of rules) {
+    const field = {
+      NAME: rule.exact ? "Exact name" : "Name contains", WIFI_ADDRESS: "Wi-Fi address",
+      BLUETOOTH_ADDRESS: "Bluetooth address", BLE_COMPANY: "BLE company ID", BLE_SERVICE: "BLE service UUID"
+    }[rule.field];
+    make("p", `${rule.mute ? "Mute" : "Watch"} · ${rule.label} · ${radioName[rule.radio] || "Any radio"} · ${field} · ${rule.value}`, list);
+  }
+}
+
+byId("phone-rules-file").addEventListener("change", async (event) => {
+  const input = event.currentTarget;
+  const [file] = input.files;
+  if (!file) return;
+  const status = byId("import-status");
+  input.disabled = true;
+  status.textContent = "Importing phone rules…";
+  try {
+    const result = await request("/api/phone-rules", {
+      method: "POST", body: file, headers: { "Content-Type": "application/json" }
+    });
+    status.textContent = `Imported ${number(result.muted)} mutes and ${number(result.watched)} watches.`;
+    resetInventory();
+    await Promise.all([loadPhoneRules(), refresh(selected)]);
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    input.value = "";
+    input.disabled = false;
+  }
+});
+
 renderReadings();
 refresh().catch(report);
 loadRules().catch((error) => { byId("rule-status").textContent = error.message; });
+loadPhoneRules().catch((error) => { byId("phone-rule-status").textContent = error.message; });

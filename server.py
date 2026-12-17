@@ -7,15 +7,18 @@ import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+import re2
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("DASHBOARD_DATA", ROOT / "data"))
 MAX_BYTES = 4 * 1024 * 1024
 RADIOS = {"BLE", "WIFI", "CLASSIC"}
 SIGNAL_STATES = {"review", "saved", "known", "ignored"}
+PHONE_FIELDS = {"NAME", "WIFI_ADDRESS", "BLUETOOTH_ADDRESS", "BLE_COMPANY", "BLE_SERVICE"}
 TYPE_PATTERNS = (
     ("Camera", r"camera|dashcam|\bviofo\b|\bblackvue\b|\bthinkware\b|\bgopro\b"),
     ("Vehicle equipment", r"infotainment|car audio|carplay|hotspot.*chevrolet|chevrolet.*hotspot|diagnostic adapter|\bvolkswagen ble service\b|^my[ -]+vw\b|^(?:my)?chevrolet[ -]?[a-f0-9]+$|^direct-[a-z0-9]+-car[ -]"),
@@ -79,7 +82,73 @@ def initialize():
                 state TEXT NOT NULL,
                 UNIQUE(field, value, state)
             );
+            CREATE TABLE IF NOT EXISTS phone_rules (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                rules TEXT NOT NULL
+            );
         """)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(readings)")}
+            for column in ("address", "company_ids", "service_ids"):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE readings ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+
+
+def normalize_address(value):
+    value = value.strip().lower().replace("-", ":")
+    return value if re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", value) and value not in {
+        "00:00:00:00:00:00", "02:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"
+    } else ""
+
+
+def read_phone_rules(db):
+    row = db.execute("SELECT rules FROM phone_rules WHERE id = 1").fetchone()
+    return json.loads(row["rules"]) if row else []
+
+
+def import_phone_rules(db, document):
+    if (not isinstance(document, dict) or document.get("format") != "wireless-awareness-rules"
+            or document.get("version") != 1 or not isinstance(document.get("rules"), list)):
+        raise ValueError("Choose a Wireless Awareness rules JSON file.")
+    rules = []
+    for rule in document["rules"]:
+        if (not isinstance(rule, dict) or rule.get("field") not in PHONE_FIELDS
+                or rule.get("radio") not in RADIOS | {""}
+                or not isinstance(rule.get("label"), str) or not isinstance(rule.get("value"), str)
+                or not rule["value"].strip() or type(rule.get("exact")) is not bool
+                or type(rule.get("mute")) is not bool):
+            raise ValueError("The rules file contains an invalid rule.")
+        rules.append({key: rule[key] for key in ("label", "value", "field", "radio", "exact", "mute")})
+    with db:
+        db.execute("INSERT OR REPLACE INTO phone_rules(id, rules) VALUES (1, ?)", (json.dumps(rules),))
+    return {"muted": sum(rule["mute"] for rule in rules), "watched": sum(not rule["mute"] for rule in rules)}
+
+
+def register_phone_rule_matcher(db):
+    rules = sorted(read_phone_rules(db), key=lambda rule: not rule["mute"])
+    for rule in rules:
+        rule["value"] = (normalize_address(rule["value"]) if rule["field"].endswith("_ADDRESS")
+                         else rule["value"].casefold())
+
+    @lru_cache(maxsize=8192)
+    def match(radio, name, address, company_ids, service_ids):
+        for rule in rules:
+            if rule["radio"] and rule["radio"] != radio:
+                continue
+            field, value = rule["field"], rule["value"]
+            if field == "NAME":
+                matched = value == name if rule["exact"] else value in name
+            elif field in {"WIFI_ADDRESS", "BLUETOOTH_ADDRESS"}:
+                matched = bool(address) and address == value and (radio == "WIFI") == (field == "WIFI_ADDRESS")
+            else:
+                identifiers = company_ids if field == "BLE_COMPANY" else service_ids
+                matched = radio == "BLE" and value in identifiers.split("|")
+            if matched:
+                return "ignored" if rule["mute"] else "saved"
+        return ""
+
+    db.create_function("phone_state", 5, match, deterministic=True)
 
 
 def load_csv(payload):
@@ -103,7 +172,10 @@ def load_csv(payload):
                 raise ValueError
         except (ValueError, AttributeError, TypeError, KeyError):
             raise ValueError(f"Invalid reading on CSV record {number}.") from None
-        rows.append((radio, rssi, age, samples, name, name.casefold(), hint))
+        address = normalize_address(row.get("radio_address") or "")
+        company_ids = (row.get("ble_company_ids") or "").strip().casefold()
+        service_ids = (row.get("ble_service_ids") or "").strip().casefold()
+        rows.append((radio, rssi, age, samples, name, name.casefold(), hint, address, company_ids, service_ids))
     if not rows:
         raise ValueError("The CSV contains no readings.")
     return rows
@@ -132,7 +204,9 @@ def import_snapshot(db, filename, payload):
             existing = db.execute("SELECT id FROM snapshots WHERE digest = ?", (digest,)).fetchone()
             return {"id": existing["id"], "duplicate": True}
         snapshot_id = cursor.lastrowid
-        db.executemany("INSERT INTO readings VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        db.executemany("""INSERT INTO readings
+                       (snapshot_id, radio, rssi, age, samples, name, name_key, hint, address, company_ids, service_ids)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        ((snapshot_id, *row) for row in rows))
         triaged = apply_triage_rules(db, snapshot_id)
     return {"id": snapshot_id, "duplicate": False, "triaged": triaged}
@@ -146,10 +220,19 @@ def signal_type(name, hint):
     return {"type": "Unknown", "evidence": hint or ""}
 
 
+def compile_name_pattern(value):
+    options = re2.Options()
+    options.case_sensitive = False
+    options.log_errors = False
+    return re2.compile(value, options)
+
+
 def apply_triage_rules(db, snapshot_id=None):
     rules = db.execute("SELECT field, value, state FROM triage_rules ORDER BY id").fetchall()
     if not rules:
         return 0
+    patterns = {rule["value"]: compile_name_pattern(rule["value"])
+                for rule in rules if rule["field"] == "regex"}
     candidates = db.execute("""
         SELECT r.name_key, r.radio, MIN(r.name) AS name, MAX(r.hint) AS hint
         FROM readings r
@@ -162,8 +245,13 @@ def apply_triage_rules(db, snapshot_id=None):
     for candidate in candidates:
         category = signal_type(candidate["name"], candidate["hint"])["type"]
         for rule in rules:
-            matched = (rule["value"] in candidate["name_key"] if rule["field"] == "name"
-                       else rule["value"] == category)
+            field, value = rule["field"], rule["value"]
+            if field == "regex":
+                matched = patterns[value].search(candidate["name"]) is not None
+            elif field == "name":
+                matched = value in candidate["name_key"]
+            else:
+                matched = value == category
             if matched:
                 chosen.append((candidate["name_key"], candidate["radio"], rule["state"]))
                 break
@@ -172,6 +260,7 @@ def apply_triage_rules(db, snapshot_id=None):
 
 
 def matching_signals(db, params):
+    register_phone_rule_matcher(db)
     query = params.get("q", [""])[0].casefold()[:150]
     view = params.get("view", ["review"])[0]
     category = params.get("type", [""])[0]
@@ -183,7 +272,15 @@ def matching_signals(db, params):
                COUNT(DISTINCT r.snapshot_id) AS snapshots, COUNT(*) AS rows,
                MAX(r.rssi) AS strongest, MIN(s.captured_at) AS first_snapshot,
                MAX(s.captured_at) AS latest_snapshot, MAX(s.id = ?) AS in_focus,
-               COALESCE(l.alias, '') AS alias, COALESCE(l.state, 'review') AS state
+               COALESCE(l.alias, '') AS alias,
+               CASE
+                   WHEN MIN(phone_state(r.radio, r.name_key, r.address, r.company_ids, r.service_ids) = 'ignored')
+                       THEN 'ignored'
+                   WHEN l.state IS NOT NULL THEN l.state
+                   WHEN MAX(phone_state(r.radio, r.name_key, r.address, r.company_ids, r.service_ids) = 'saved')
+                       THEN 'saved'
+                   ELSE 'review'
+               END AS state
         FROM readings r JOIN snapshots s ON r.snapshot_id = s.id
         LEFT JOIN signal_labels l ON r.name_key = l.name_key AND r.radio = l.radio
         WHERE r.name_key <> ''
@@ -251,8 +348,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     GROUP BY s.id ORDER BY s.captured_at DESC, s.id DESC
                 """)
             elif re.fullmatch(r"/api/snapshots/\d{1,15}", url.path):
+                register_phone_rule_matcher(db)
                 rows = db.execute("""
-                    SELECT radio, rssi, age, samples, name, hint
+                    SELECT radio, rssi, age, samples, name, hint,
+                           phone_state(radio, name_key, address, company_ids, service_ids) AS phone_state
                     FROM readings WHERE snapshot_id = ?
                     ORDER BY rssi IS NULL, rssi DESC
                 """, (int(url.path.rsplit("/", 1)[1]),))
@@ -262,6 +361,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif url.path == "/api/triage-rules":
                 rules = [dict(row) for row in db.execute("SELECT id, field, value, state FROM triage_rules ORDER BY id")]
                 self.send_json(200, {"rules": rules, "types": [name for name, _ in TYPE_PATTERNS] + ["Unknown"]})
+                return
+            elif url.path == "/api/phone-rules":
+                self.send_json(200, read_phone_rules(db))
                 return
             elif url.path == "/api/names":
                 query = parse_qs(url.query).get("q", [""])[0].casefold()[:150]
@@ -294,6 +396,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/phone-rules":
+            self.upload_phone_rules()
+            return
         if path in {"/api/triage-rules", "/api/triage-rules/apply"}:
             self.update_triage_rules(path)
             return
@@ -325,6 +430,25 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         self.send_json(200 if result["duplicate"] else 201, result)
 
+    def upload_phone_rules(self):
+        if self.headers.get_content_type() != "application/json":
+            self.send_json(415, {"error": "Choose a rules JSON file."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= MAX_BYTES:
+                self.send_json(413, {"error": "Choose a rules file smaller than 4 MB."})
+                return
+            payload = self.rfile.read(length)
+            if len(payload) != length:
+                raise ValueError("Upload is incomplete.")
+            with closing(connect()) as db:
+                result = import_phone_rules(db, json.loads(payload))
+        except (ValueError, TypeError) as error:
+            self.send_json(400, {"error": str(error)})
+            return
+        self.send_json(200, result)
+
     def update_triage_rules(self, path):
         if self.headers.get_content_type() != "application/json":
             self.send_json(415, {"error": "Send a JSON rule request."})
@@ -350,18 +474,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             field, state = payload["field"], payload["state"]
             value = payload["value"].strip()
-            if field not in {"name", "type"} or state not in {"known", "ignored"} or not 1 <= len(value) <= 120:
+            if field not in {"name", "type", "regex"} or state not in {"known", "ignored"} or not 1 <= len(value) <= 120:
                 raise ValueError
             if field == "type" and value not in {name for name, _ in TYPE_PATTERNS} | {"Unknown"}:
                 raise ValueError
             if field == "name":
                 value = value.casefold()
+            if field == "regex":
+                try:
+                    compile_name_pattern(value)
+                except re2.error:
+                    self.send_json(400, {"error": "Enter a valid RE2 regular expression. For example, ^UKNOWN_ matches that prefix."})
+                    return
             with closing(connect()) as db, db:
                 cursor = db.execute("INSERT OR IGNORE INTO triage_rules(field, value, state) VALUES (?, ?, ?)",
                                     (field, value, state))
             self.send_json(201 if cursor.rowcount else 200, {"created": bool(cursor.rowcount)})
         except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
-            self.send_json(400, {"error": "Choose a name or device type and a valid action."})
+            self.send_json(400, {"error": "Choose a name, regex, or device type and a valid action."})
 
     def save_signal_label(self):
         if self.headers.get_content_type() != "application/json":

@@ -14,7 +14,7 @@ p, .note { color: #b8c4d6; }
 .intro p, .note { margin-top: 6px; font-size: .9rem; }
 .inventory-link { display: inline-block; margin-top: 10px; color: #a5c8ff; }
 .button { display: inline-block; padding: 11px 17px; border-radius: 9px; background: #a5c8ff; color: #102b4b; font-weight: 700; cursor: pointer; }
-#files { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#files, #phone-rules-file { position: absolute; width: 1px; height: 1px; opacity: 0; }
 #upload:focus-within .button { outline: 2px solid white; outline-offset: 3px; }
 #import-status { max-width: 360px; }
 .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }

@@ -1,5 +1,7 @@
 FROM python:3.12-slim
 WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir --only-binary=:all: -r requirements.txt
 COPY server.py .
 COPY static ./static
 RUN groupadd --gid 10001 dashboard && useradd --uid 10001 --gid 10001 dashboard \

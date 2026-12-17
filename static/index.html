@@ -15,6 +15,8 @@
       <form id="upload">
         <label class="button" for="files">Import CSV files</label>
         <input id="files" type="file" accept=".csv,text/csv" multiple>
+        <label class="button" for="phone-rules-file">Import phone rules</label>
+        <input id="phone-rules-file" type="file" accept=".json,application/json">
         <p id="import-status" role="status"></p>
       </form>
     </section>
@@ -38,6 +40,7 @@
         <p id="snapshot-meta" class="note">Select an export to see its readings.</p>
         <canvas id="signal-chart" role="img" aria-label="Last signal-strength readings grouped by dBm"></canvas>
         <label class="search">Filter this snapshot <input id="reading-search" type="search" placeholder="Name, radio, or equipment hint"></label>
+        <label><input id="show-phone-muted" type="checkbox"> Show phone-muted readings</label>
         <p class="note" id="reading-count"></p>
         <div class="table-wrap"><table><thead><tr><th>Broadcast</th><th>Radio</th><th>RSSI</th><th>Age</th><th>Samples</th></tr></thead><tbody id="readings"></tbody></table></div>
         <div class="pager"><button id="previous" type="button">Previous</button><button id="next" type="button">Next</button></div>
@@ -59,14 +62,22 @@
       <p class="note" id="inventory-count"></p>
       <p class="note">Types are inferred from the app hint or broadcast name. Names are grouped by radio.</p>
       <details class="rules">
+        <summary id="phone-rule-summary">Phone rules</summary>
+        <p class="note">Import a fresh rules export to update the dashboard’s copy. Phone mutes apply to matching readings already in the archive and to future uploads.</p>
+        <div id="phone-rule-list"></div>
+        <p id="phone-rule-status" class="note" role="status"></p>
+      </details>
+      <details class="rules">
         <summary>Import rules</summary>
         <p class="note">The first matching rule handles unlabeled signals on import. Saved labels take priority.</p>
         <form id="rule-form" class="filters">
           <label class="search">Match <select id="rule-field">
             <option value="type">Device type</option><option value="name">Name contains</option>
+            <option value="regex">Name matches regex</option>
           </select></label>
           <label class="search" id="rule-type-field">Device type <select id="rule-type"></select></label>
           <label class="search" id="rule-name-field" hidden>Name contains <input id="rule-name" type="text" maxlength="120"></label>
+          <label class="search" id="rule-regex-field" hidden>Regular expression <input id="rule-regex" type="text" maxlength="120" placeholder="^UKNOWN_"></label>
           <label class="search">Action <select id="rule-action">
             <option value="ignored">Ignore</option><option value="known">Mark Known</option>
           </select></label>

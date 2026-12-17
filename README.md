@@ -32,6 +32,16 @@ The `wireless-data` Docker volume stores the SQLite database. Keep it when repla
 
 Under **Signal inventory → Import rules**, choose **Device type → Printer → Ignore** and add the rule. You can also match text anywhere in a broadcast name, regardless of case. Rules run in the order added and apply to named signals without a saved label. Use **Apply to existing unlabeled signals** to run them against the archive. Removing a rule stops future applications of it. Use the inventory status controls to revise earlier labels.
 
+Choose **Name matches regex** to save a case-insensitive [RE2 pattern](https://github.com/google/re2/wiki/Syntax). Use `^UKNOWN_` to match names beginning with that prefix, or `^(UKNOWN|UNKNOWN)_` to match both spellings.
+
+### Bring over phone rules
+
+1. On the phone, open **Watch rules → Export rules for dashboard**. The JSON file is saved to Downloads.
+2. Choose **Import phone rules** on the dashboard and select the JSON. Import again after changing the phone rules to replace the dashboard's copy. Dashboard-created rules and saved labels are kept.
+3. Include names in CSVs for name rules. Enable **Include MAC addresses and BLE IDs** when saving a snapshot if you want address or BLE identifier rules to match. Existing CSVs can match only fields they contain.
+
+Phone mutes hide matching rows in snapshot details. Use **Show phone-muted readings** to show them again. In the name inventory, a group is ignored by phone rules when all of its archived readings match a mute. Otherwise, a watch match appears under **Saved** unless it has a dashboard label or status. Archive totals and charts still count the imported readings.
+
 The importer recognizes the app's timestamped filenames and uses the upload time for other filenames. It skips byte-identical files already in the archive. Snapshots can overlap and can reuse broadcast names. The CSV carries one latest RSSI and a sample count per observation, so the graphs describe saved observations and comparisons across exports.
 
-For a local preview without Docker, run `python server.py` in this directory and open `http://127.0.0.1:8080`.
+For a local preview without Docker, run `python -m pip install -r requirements.txt` and `python server.py` in this directory, then open `http://127.0.0.1:8080`.
