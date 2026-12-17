@@ -18,7 +18,8 @@ DATA = Path(os.environ.get("DASHBOARD_DATA", ROOT / "data"))
 MAX_BYTES = 4 * 1024 * 1024
 RADIOS = {"BLE", "WIFI", "CLASSIC"}
 SIGNAL_STATES = {"review", "saved", "known", "ignored"}
-PHONE_FIELDS = {"NAME", "NAME_REGEX", "UNNAMED_BLE", "WIFI_ADDRESS", "BLUETOOTH_ADDRESS", "BLE_COMPANY", "BLE_SERVICE"}
+UNNAMED_RADIOS = {"UNNAMED_BLE": "BLE", "UNNAMED_WIFI": "WIFI"}
+PHONE_FIELDS = {"NAME", "NAME_REGEX", "WIFI_ADDRESS", "BLUETOOTH_ADDRESS", "BLE_COMPANY", "BLE_SERVICE"} | UNNAMED_RADIOS.keys()
 TYPE_PATTERNS = (
     ("Camera", r"camera|dashcam|\bviofo\b|\bblackvue\b|\bthinkware\b|\bgopro\b"),
     ("Vehicle equipment", r"infotainment|car audio|carplay|hotspot.*chevrolet|chevrolet.*hotspot|diagnostic adapter|\bvolkswagen ble service\b|^my[ -]+vw\b|^(?:my)?chevrolet[ -]?[a-f0-9]+$|^direct-[a-z0-9]+-car[ -]"),
@@ -118,7 +119,7 @@ def import_phone_rules(db, document):
         if (not isinstance(rule, dict) or rule.get("field") not in PHONE_FIELDS
                 or rule.get("radio") not in RADIOS | {""}
                 or not isinstance(rule.get("label"), str) or not isinstance(rule.get("value"), str)
-                or (rule["field"] != "UNNAMED_BLE" and not rule["value"].strip())
+                or (rule["field"] not in UNNAMED_RADIOS and not rule["value"].strip())
                 or type(rule.get("exact")) is not bool
                 or type(rule.get("mute")) is not bool):
             raise ValueError("The rules file contains an invalid rule.")
@@ -153,8 +154,8 @@ def register_phone_rule_matcher(db):
                 matched = value == name_key if rule["exact"] else value in name_key
             elif field == "NAME_REGEX":
                 matched = bool(name) and rule["pattern"].search(name) is not None
-            elif field == "UNNAMED_BLE":
-                matched = radio == "BLE" and name_exported and not name
+            elif field in UNNAMED_RADIOS:
+                matched = radio == UNNAMED_RADIOS[field] and name_exported and not name
             elif field in {"WIFI_ADDRESS", "BLUETOOTH_ADDRESS"}:
                 matched = bool(address) and address == value and (radio == "WIFI") == (field == "WIFI_ADDRESS")
             else:

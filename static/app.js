@@ -511,7 +511,7 @@ async function loadPhoneRules() {
   for (const rule of rules) {
     const field = {
       NAME: rule.exact ? "Exact name" : "Name contains", NAME_REGEX: "Name matches regex",
-      UNNAMED_BLE: "No BLE broadcast name", WIFI_ADDRESS: "Wi-Fi address",
+      UNNAMED_BLE: "No BLE broadcast name", UNNAMED_WIFI: "No Wi-Fi network name", WIFI_ADDRESS: "Wi-Fi address",
       BLUETOOTH_ADDRESS: "Bluetooth address", BLE_COMPANY: "BLE company ID", BLE_SERVICE: "BLE service UUID"
     }[rule.field];
     make("p", [rule.mute ? "Mute" : "Watch", rule.label, radioName[rule.radio] || "Any radio",
