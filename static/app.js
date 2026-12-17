@@ -3,6 +3,8 @@ const number = (value) => Number(value).toLocaleString();
 const date = (value) => new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const radioName = { WIFI: "Wi-Fi", BLE: "Bluetooth LE", CLASSIC: "Classic" };
 const colors = { wifi: "#78aaff", ble: "#79d9c8", classic: "#f0ba90" };
+const snapshotReception = createReceptionMap(byId("snapshot-reception"), false);
+const signalReception = createReceptionMap(byId("signal-reception"), true);
 let snapshots = [];
 let readings = [];
 let selected = null;
@@ -167,6 +169,8 @@ async function selectSnapshot(snapshot) {
   page = 0;
   byId("snapshot-title").textContent = date(snapshot.captured_at);
   byId("snapshot-meta").textContent = snapshot.filename + " · Last readings by signal strength";
+  byId("reset-snapshot-map").hidden = true;
+  snapshotReception.load({ snapshot: snapshot.id, muted: byId("show-phone-muted").checked ? "1" : "0" });
   renderReadings();
   draw();
   await loadNames();
@@ -183,6 +187,7 @@ async function showName(item) {
     ...point, ordinal: snapshots.length - snapshots.findIndex((snapshot) => snapshot.id === point.id)
   }));
   byId("name-detail").hidden = false;
+  signalReception.load({ name: item.name, radio: item.radio });
   byId("name-history-title").textContent = (item.alias || item.name) + " · " + radioName[item.radio];
   byId("name-evidence").textContent = [item.alias ? item.name : "", item.type, item.evidence].filter(Boolean).join(" · ");
   byId("signal-alias").value = item.alias;
@@ -356,7 +361,18 @@ byId("files").addEventListener("change", async (event) => {
   refresh(latest).catch(report);
 });
 byId("reading-search").addEventListener("input", () => { page = 0; renderReadings(); });
-byId("show-phone-muted").addEventListener("change", () => { page = 0; renderReadings(); });
+byId("show-phone-muted").addEventListener("change", () => {
+  page = 0;
+  renderReadings();
+  if (selected !== null) {
+    byId("reset-snapshot-map").hidden = true;
+    snapshotReception.load({ snapshot: selected, muted: byId("show-phone-muted").checked ? "1" : "0" });
+  }
+});
+byId("reset-snapshot-map").addEventListener("click", () => {
+  byId("reset-snapshot-map").hidden = true;
+  snapshotReception.load({ snapshot: selected, muted: byId("show-phone-muted").checked ? "1" : "0" });
+});
 byId("previous").addEventListener("click", () => { page--; renderReadings(); });
 byId("next").addEventListener("click", () => { page++; renderReadings(); });
 let searchTimer;
@@ -536,6 +552,17 @@ function readingRuleActions(row) {
     button.addEventListener("click", () => savePhoneExport(
       { radio: row.radio, field, value, label: row.name || value, mute }, byId("reading-rule-status"), button
     ));
+  }
+  if (row.address) {
+    const button = make("button", "Map address", actions);
+    button.type = "button";
+    button.className = "name-link";
+    button.addEventListener("click", () => {
+      byId("reset-snapshot-map").hidden = false;
+      snapshotReception.load({ address: row.address, radio: row.radio,
+        muted: byId("show-phone-muted").checked ? "1" : "0" });
+      byId("snapshot-reception").scrollIntoView({ block: "start" });
+    });
   }
   return actions;
 }

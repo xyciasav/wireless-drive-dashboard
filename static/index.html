@@ -4,7 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Wireless Awareness · Drive archive</title>
+  <link rel="stylesheet" href="/leaflet.css">
   <link rel="stylesheet" href="/style.css">
+  <script src="/leaflet.js" defer></script>
+  <script src="/reception-map.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -39,6 +42,18 @@
         <h2 id="snapshot-title">Snapshot details</h2>
         <p id="snapshot-meta" class="note">Select an export to see its readings.</p>
         <canvas id="signal-chart" role="img" aria-label="Last signal-strength readings grouped by dBm"></canvas>
+        <section class="reception-section" id="snapshot-reception" hidden>
+          <h3>Reception map</h3>
+          <p class="note">Map points show where the phone was when it heard a signal.</p>
+          <div class="filters">
+            <label>Show <select data-kind><option value="all">Sightings and beeps</option><option value="beeps">Watch beeps</option></select></label>
+            <label><input type="checkbox" data-basemap> Load OpenStreetMap tiles</label>
+            <button id="reset-snapshot-map" type="button" hidden>Show whole snapshot</button>
+          </div>
+          <p class="note">Loading the basemap requests tiles for the displayed area from OpenStreetMap.</p>
+          <p class="note" data-summary role="status"></p>
+          <div class="reception-map" data-map aria-label="Phone locations for this snapshot" hidden></div>
+        </section>
         <label class="search">Filter this snapshot <input id="reading-search" type="search" placeholder="Name, radio, or equipment hint"></label>
         <label><input id="show-phone-muted" type="checkbox"> Show phone-muted readings</label>
         <p class="note" id="reading-count"></p>
@@ -121,6 +136,17 @@
           <button id="mute-name-on-phone" type="button">Mute this name on phone</button>
         </div>
         <p class="note" id="signal-status" role="status"></p>
+        <section class="reception-section" id="signal-reception" hidden>
+          <h3>Reception map</h3>
+          <p class="note">This groups sightings by name and radio. A shared name can include several devices.</p>
+          <div class="filters">
+            <label>Show <select data-kind><option value="all">Sightings and beeps</option><option value="beeps">Watch beeps</option></select></label>
+            <label><input type="checkbox" data-basemap> Load OpenStreetMap tiles</label>
+          </div>
+          <p class="note">Loading the basemap requests tiles for the displayed area from OpenStreetMap.</p>
+          <p class="note" data-summary role="status"></p>
+          <div class="reception-map" data-map aria-label="Phone locations for this signal across the archive" hidden></div>
+        </section>
         <h2 class="presence-heading">Snapshot map</h2>
         <div id="presence-map" class="presence-map"></div>
         <p class="note">Blue means heard in that import. The map shows the last 24 snapshots.</p>

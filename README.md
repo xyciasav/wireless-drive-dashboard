@@ -26,7 +26,15 @@ The `wireless-data` Docker volume stores the SQLite database. Keep it when repla
 2. Open the dashboard on your phone or PC and choose **Import CSV files**. Select one or more exports from Downloads.
 3. **Signal inventory** starts with unreviewed names across **All imports**. Switch to **Selected snapshot** to review a single export, then choose **New in selected snapshot** to focus on names first seen there.
 4. Filter by inferred device type or search by broadcast name. Check individual signals, check the table header for the current page, or click **Select all matching** to include every page. Apply **Mark Known** or **Ignore** to the selection. Open a name for evidence, aliases, and individual status changes. Labels and statuses are stored in SQLite.
-5. Open a name's snapshot map to see which of the last 24 exports contained it. Select a square to review that export. The signal chart shows its strongest saved reading in each matching export. CSV exports contain no coordinates.
+5. Open a name's snapshot map to see which of the last 24 exports contained it. Select a square to review that export. The signal chart shows its strongest saved reading in each matching export.
+
+### Reception map
+
+On Android, enable **Record sighting locations** before starting Drive mode. At export, turn on **Include sighting locations**. Include names to compare a named signal across exports, or include MAC addresses to use **Map address** from a snapshot row. CSVs without locations still import normally.
+
+The map shows where the phone was when it heard a signal. Blue dots are sampled sightings and orange dots mark receptions that triggered beeps. Click a point for time, RSSI, and the reported GPS accuracy circle. The signal view describes the spread of the plotted phone locations. A signal heard across separate areas could have moved, could have a longer reception range, or could share a name or address with another radio. Points are sampled and capped, and the dashboard plots at most 1,200 per selection.
+
+Coordinates stay in your dashboard database. Enable **Load OpenStreetMap tiles** to show streets. That sends tile requests for the visible area to OpenStreetMap. Points can be viewed without the basemap.
 
 ### Import rules
 

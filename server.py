@@ -35,7 +35,12 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/reception-map.js": ("reception-map.js", "text/javascript; charset=utf-8"),
+    "/leaflet.js": ("leaflet/leaflet.js", "text/javascript; charset=utf-8"),
+    "/leaflet.css": ("leaflet/leaflet.css", "text/css; charset=utf-8"),
 }
+RECEPTION_EVENTS = {"FIRST_MATCH", "RETURNED", "STRONGER"}
+MAP_POINT_LIMIT = 1_200
 
 
 def connect():
@@ -96,6 +101,17 @@ def initialize():
                 mute INTEGER NOT NULL,
                 PRIMARY KEY (radio, field, value_key)
             );
+            CREATE TABLE IF NOT EXISTS reception_points (
+                snapshot_id INTEGER NOT NULL REFERENCES snapshots(id),
+                reading_index INTEGER NOT NULL,
+                time_ms INTEGER NOT NULL,
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                accuracy INTEGER NOT NULL,
+                rssi INTEGER,
+                event TEXT
+            );
+            CREATE INDEX IF NOT EXISTS reception_snapshot ON reception_points(snapshot_id, reading_index);
         """)
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -105,6 +121,9 @@ def initialize():
                     db.execute(f"ALTER TABLE readings ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             if "name_exported" not in columns:
                 db.execute("ALTER TABLE readings ADD COLUMN name_exported INTEGER NOT NULL DEFAULT 0")
+            if "reading_index" not in columns:
+                db.execute("ALTER TABLE readings ADD COLUMN reading_index INTEGER NOT NULL DEFAULT 0")
+            db.execute("CREATE INDEX IF NOT EXISTS readings_snapshot_index ON readings(snapshot_id, reading_index)")
 
 
 def normalize_address(value):
@@ -220,11 +239,32 @@ def register_phone_rule_matcher(db):
     db.create_function("phone_state", 7, match, deterministic=True)
 
 
+def parse_reception_points(raw):
+    if not raw:
+        return []
+    points = json.loads(raw)
+    if not isinstance(points, list) or len(points) > 20:
+        raise ValueError
+    for point in points:
+        if not isinstance(point, list) or len(point) != 6:
+            raise ValueError
+        time_ms, lat, lon, accuracy, rssi, event = point
+        if (type(time_ms) is not int or not 0 < time_ms < 10**13
+                or type(lat) not in {int, float} or not -90 <= lat <= 90
+                or type(lon) not in {int, float} or not -180 <= lon <= 180
+                or type(accuracy) is not int or not 0 <= accuracy <= 100
+                or (rssi is not None and (type(rssi) is not int or not -200 <= rssi <= 200))
+                or (event is not None and (not isinstance(event, str) or event not in RECEPTION_EVENTS))):
+            raise ValueError
+    return points
+
+
 def load_csv(payload):
     reader = csv.DictReader(io.StringIO(payload.decode("utf-8-sig"), newline=""), strict=True)
     if not reader.fieldnames or not FIELDS.issubset(reader.fieldnames):
         raise ValueError("Choose a Wireless Awareness CSV snapshot.")
     rows = []
+    locations = []
     for number, row in enumerate(reader, 2):
         try:
             radio = row["radio"].strip().upper()
@@ -239,16 +279,18 @@ def load_csv(payload):
             hint = (row.get("equipment_hint") or "").strip()
             if len(name) > 4096 or len(hint) > 4096:
                 raise ValueError
+            index = number - 1
+            locations.extend((index, *point) for point in parse_reception_points(row.get("reception_points")))
         except (ValueError, AttributeError, TypeError, KeyError):
             raise ValueError(f"Invalid reading on CSV record {number}.") from None
         address = normalize_address(row.get("radio_address") or "")
         company_ids = (row.get("ble_company_ids") or "").strip().casefold()
         service_ids = (row.get("ble_service_ids") or "").strip().casefold()
         rows.append((radio, rssi, age, samples, name, name.casefold(), hint, address, company_ids, service_ids,
-                     int(row.get("broadcast_name") is not None)))
+                     int(row.get("broadcast_name") is not None), index))
     if not rows:
         raise ValueError("The CSV contains no readings.")
-    return rows
+    return rows, locations
 
 
 def capture_time(filename):
@@ -262,7 +304,7 @@ def capture_time(filename):
 
 
 def import_snapshot(db, filename, payload):
-    rows = load_csv(payload)
+    rows, locations = load_csv(payload)
     captured_at, time_source = capture_time(filename)
     digest = hashlib.sha256(payload).hexdigest()
     with db:
@@ -276,9 +318,12 @@ def import_snapshot(db, filename, payload):
         snapshot_id = cursor.lastrowid
         db.executemany("""INSERT INTO readings
                        (snapshot_id, radio, rssi, age, samples, name, name_key, hint, address, company_ids, service_ids,
-                        name_exported)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        name_exported, reading_index)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        ((snapshot_id, *row) for row in rows))
+        db.executemany("""INSERT INTO reception_points(snapshot_id, reading_index, time_ms, latitude, longitude, accuracy, rssi, event)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       ((snapshot_id, *point) for point in locations))
         triaged = apply_triage_rules(db, snapshot_id)
     return {"id": snapshot_id, "duplicate": False, "triaged": triaged}
 
@@ -391,6 +436,40 @@ def inventory(db, params):
     return {"items": results[page * 100:(page + 1) * 100], "total": len(results), "types": types, "page": page}
 
 
+def reception_map(db, params):
+    snapshot = params.get("snapshot", [""])[0]
+    radio = params.get("radio", [""])[0]
+    name = params.get("name", [""])[0].casefold()
+    address = normalize_address(params.get("address", [""])[0])
+    if snapshot:
+        if not re.fullmatch(r"\d{1,15}", snapshot):
+            raise ValueError("Select a snapshot.")
+        where, values = "p.snapshot_id = ?", [int(snapshot)]
+    elif radio in RADIOS and address:
+        where, values = "r.address = ? AND r.radio = ?", [address, radio]
+    elif radio in RADIOS and name and len(name) <= 4096:
+        where, values = "r.name_key = ? AND r.radio = ?", [name, radio]
+    else:
+        raise ValueError("Select a snapshot, name, or address.")
+    register_phone_rule_matcher(db)
+    if params.get("kind", [""])[0] == "beeps":
+        where += " AND p.event IS NOT NULL"
+    if params.get("muted", [""])[0] != "1":
+        where += """ AND phone_state(r.radio, r.name, r.name_key, r.name_exported,
+                                    r.address, r.company_ids, r.service_ids) <> 'ignored'"""
+    rows = db.execute(f"""
+        SELECT p.snapshot_id, p.time_ms, p.latitude, p.longitude, p.accuracy, p.rssi, p.event,
+               r.radio, r.name, r.address
+        FROM reception_points p JOIN readings r
+             ON r.snapshot_id = p.snapshot_id AND r.reading_index = p.reading_index
+        WHERE {where}
+        ORDER BY p.time_ms DESC, p.rowid DESC
+        LIMIT ?
+    """, (*values, MAP_POINT_LIMIT + 1)).fetchall()
+    return {"points": [dict(row) for row in reversed(rows[:MAP_POINT_LIMIT])],
+            "limited": len(rows) > MAP_POINT_LIMIT}
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
     def send_data(self, status, content_type, data):
         self.send_response(status)
@@ -398,7 +477,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; img-src 'self' https://tile.openstreetmap.org; object-src 'none'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(data)
 
@@ -431,6 +511,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 """, (int(url.path.rsplit("/", 1)[1]),))
             elif url.path == "/api/inventory":
                 self.send_json(200, inventory(db, parse_qs(url.query)))
+                return
+            elif url.path == "/api/reception-map":
+                try:
+                    self.send_json(200, reception_map(db, parse_qs(url.query)))
+                except ValueError as error:
+                    self.send_json(400, {"error": str(error)})
                 return
             elif url.path == "/api/triage-rules":
                 rules = [dict(row) for row in db.execute("SELECT id, field, value, state FROM triage_rules ORDER BY id")]

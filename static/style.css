@@ -58,3 +58,6 @@ td:not(:first-child), th:not(:first-child) { white-space: nowrap; }
 .name-link { text-align: left; overflow-wrap: anywhere; }
 #name-detail { margin-top: 18px; }
 @media (max-width: 660px) { .workspace { grid-template-columns: 1fr; } .snapshot-list { max-height: 180px; } .metrics article { padding: 11px; } }
+.reception-section { margin: 1.25rem 0; }
+.reception-map { height: clamp(260px, 45vh, 480px); background: #20262d; border-radius: 0.5rem; }
+.reception-map .leaflet-popup-content p { margin: 0.25rem 0; }
