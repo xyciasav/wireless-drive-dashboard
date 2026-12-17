@@ -11,15 +11,21 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header><div class="shell masthead"><span class="mark" aria-hidden="true">◉</span><span>Wireless Awareness</span></div></header>
+  <header>
+    <div class="shell masthead">
+      <span class="mark" aria-hidden="true">◉</span><span>Wireless Awareness</span>
+      <nav aria-label="Dashboard sections"><a href="#workspace">Snapshots</a><a href="#rule-center">Rules</a><a href="#inventory">Compare uploads</a></nav>
+    </div>
+  </header>
   <main class="shell">
     <section class="intro">
-      <div><h1>Drive archive</h1><p>Import snapshots from your phone and see what you heard on each drive.</p><a class="inventory-link" href="#inventory">Review new signals ↓</a></div>
+      <div><h1>Drive archive</h1><p>Import snapshots from your phone and see what you heard on each drive.</p></div>
       <form id="upload">
         <label class="button" for="files">Import CSV files</label>
         <input id="files" type="file" accept=".csv,text/csv" multiple>
         <label class="button" for="phone-rules-file">Import phone rules</label>
         <input id="phone-rules-file" type="file" accept=".json,application/json">
+        <a class="button secondary" href="/api/archive.zip" download>Export full archive</a>
         <p id="import-status" role="status"></p>
       </form>
     </section>
@@ -28,20 +34,40 @@
       <article><span>Observation rows</span><strong id="row-count">0</strong></article>
       <article><span>Equipment hints</span><strong id="hint-count">0</strong></article>
     </section>
-    <section class="panel">
+    <details class="panel timeline-panel">
+      <summary>Archive activity</summary>
       <div class="section-head"><h2>Observations by snapshot</h2><div class="legend"><span class="wifi">Wi-Fi</span><span class="ble">Bluetooth LE</span><span class="classic">Classic</span></div></div>
       <canvas id="timeline" role="img" aria-label="Stacked radio counts for up to 18 recent snapshots"></canvas>
       <p class="note">Each bar is one export. The same reading can appear in more than one export.</p>
-    </section>
-    <div class="workspace">
+    </details>
+    <div class="workspace" id="workspace">
       <section class="panel snapshots">
         <h2>Snapshots</h2>
+        <label class="search">Find a snapshot<input id="snapshot-search" type="search" placeholder="Date or filename"></label>
         <div id="snapshots" class="snapshot-list"></div>
       </section>
       <section class="panel">
         <h2 id="snapshot-title">Snapshot details</h2>
         <p id="snapshot-meta" class="note">Select an export to see its readings.</p>
-        <canvas id="signal-chart" role="img" aria-label="Last signal-strength readings grouped by dBm"></canvas>
+        <details class="details-panel">
+          <summary>Signal strength chart</summary>
+          <canvas id="signal-chart" role="img" aria-label="Last signal-strength readings grouped by dBm"></canvas>
+        </details>
+        <div class="snapshot-filters">
+          <label class="search wide">Search this snapshot<input id="reading-search" type="search" placeholder="Name, address, radio, or equipment"></label>
+          <label class="search">Radio<select id="reading-radio"><option value="">All radios</option><option value="WIFI">Wi-Fi</option><option value="BLE">Bluetooth LE</option><option value="CLASSIC">Classic</option></select></label>
+          <label class="search">Device type<select id="reading-type"><option value="">All types</option></select></label>
+          <label class="search">Vehicle category<select id="reading-category"><option value="">All categories</option></select></label>
+          <label class="search">Confidence<select id="reading-confidence"><option value="">Any confidence</option><option>High</option><option>Medium</option><option>Low</option></select></label>
+          <label class="search">Rule status<select id="reading-rule"><option value="">Any status</option><option value="unruled">Needs a rule</option><option value="saved">Watched</option><option value="ignored">Muted</option></select></label>
+          <label class="search">Sort by<select id="reading-sort"><option value="strongest">Strongest signal</option><option value="recent">Most recent</option><option value="name">Name</option><option value="samples">Most samples</option></select></label>
+          <label class="check-label"><input id="show-phone-muted" type="checkbox"> Show muted readings</label>
+          <button id="reset-reading-filters" type="button" class="name-link">Clear filters</button>
+        </div>
+        <p class="note" id="reading-count"></p>
+        <p id="reading-rule-status" class="note" role="status"></p>
+        <div class="table-wrap"><table><thead><tr><th>Broadcast</th><th>Radio</th><th>RSSI</th><th>Age</th><th>Samples</th><th>Actions</th></tr></thead><tbody id="readings"></tbody></table></div>
+        <div class="pager"><button id="previous" type="button">Previous</button><button id="next" type="button">Next</button></div>
         <section class="reception-section" id="snapshot-reception" hidden>
           <h3>Reception map</h3>
           <p class="note">Map points show where the phone was when it heard a signal.</p>
@@ -54,29 +80,11 @@
           <p class="note" data-summary role="status"></p>
           <div class="reception-map" data-map aria-label="Phone locations for this snapshot" hidden></div>
         </section>
-        <label class="search">Filter this snapshot <input id="reading-search" type="search" placeholder="Name, radio, or equipment hint"></label>
-        <label><input id="show-phone-muted" type="checkbox"> Show phone-muted readings</label>
-        <p class="note" id="reading-count"></p>
-        <p id="reading-rule-status" class="note" role="status"></p>
-        <div class="table-wrap"><table><thead><tr><th>Broadcast</th><th>Radio</th><th>RSSI</th><th>Age</th><th>Samples</th><th>Phone rule</th></tr></thead><tbody id="readings"></tbody></table></div>
-        <div class="pager"><button id="previous" type="button">Previous</button><button id="next" type="button">Next</button></div>
+
       </section>
     </div>
-    <section class="panel" id="inventory">
-      <div class="section-head"><h2>Signal inventory</h2><label class="search">Search names or aliases <input id="name-search" type="search" placeholder="Try My VW"></label></div>
-      <div class="filters">
-        <label class="search">Scope <select id="signal-scope">
-          <option value="archive">All imports</option><option value="snapshot">Selected snapshot</option>
-        </select></label>
-        <label class="search">Show <select id="signal-view">
-          <option value="review">Needs review</option><option value="new" disabled>New in selected snapshot</option>
-          <option value="saved">Saved</option><option value="known">Known</option>
-          <option value="ignored">Ignored</option><option value="all">All</option>
-        </select></label>
-        <label class="search">Device type <select id="signal-type"><option value="">All types</option></select></label>
-      </div>
-      <p class="note" id="inventory-count"></p>
-      <p class="note">Types are inferred from the app hint or broadcast name. Names are grouped by radio.</p>
+    <details class="panel secondary-section" id="rule-center">
+      <summary>Rules and phone transfers</summary>
       <details class="rules">
         <summary id="phone-rule-summary">Phone rules</summary>
         <p class="note">Import a fresh rules export to update the dashboard’s copy. Phone mutes apply to matching readings already in the archive and to future uploads.</p>
@@ -110,6 +118,23 @@
         <div class="pager"><button id="rules-apply" type="button" disabled>Apply to existing unlabeled signals</button></div>
         <p class="note" id="rule-status" role="status"></p>
       </details>
+    </details>
+    <details class="panel secondary-section" id="inventory">
+      <summary>Compare signals across uploads</summary>
+      <div class="section-head"><h2>Archive search</h2><label class="search">Search names or aliases <input id="name-search" type="search" placeholder="Try My VW"></label></div>
+      <div class="filters">
+        <label class="search">Scope <select id="signal-scope">
+          <option value="archive">All imports</option><option value="snapshot">Selected snapshot</option>
+        </select></label>
+        <label class="search">Show <select id="signal-view">
+          <option value="review">Needs review</option><option value="new" disabled>New in selected snapshot</option>
+          <option value="saved">Saved</option><option value="known">Known</option>
+          <option value="ignored">Ignored</option><option value="all">All</option>
+        </select></label>
+        <label class="search">Device type <select id="signal-type"><option value="">All types</option></select></label>
+      </div>
+      <p class="note" id="inventory-count"></p>
+      <p class="note">Types are inferred from the app hint or broadcast name. Names are grouped by radio.</p>
       <div class="pager bulk-actions">
         <button id="select-matching" type="button">Select all matching</button>
         <button id="clear-selection" type="button">Clear selection</button>
@@ -153,7 +178,16 @@
         <canvas id="name-history-chart" role="img" aria-label="Strongest saved signal reading for this name by snapshot"></canvas>
         <p class="note" id="name-history-note" role="status"></p>
       </div>
-    </section>
+    </details>
   </main>
+  <dialog id="reading-detail" aria-labelledby="reading-detail-title">
+    <form method="dialog" class="dialog-head">
+      <h2 id="reading-detail-title">Signal details</h2><button type="submit" class="name-link">Close</button>
+    </form>
+    <dl id="reading-detail-meta" class="reading-meta"></dl>
+    <div id="reading-detail-rules" class="reading-detail-actions"></div>
+    <p id="reading-detail-status" class="note" role="status"></p>
+    <div id="reading-detail-links" class="pager"></div>
+  </dialog>
 </body>
 </html>

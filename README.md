@@ -24,7 +24,7 @@ The `wireless-data` Docker volume stores the SQLite database. Keep it when repla
 
 1. End a drive and tap **Save snapshot** in Wireless Awareness. Choose **Include names** if you want name search and comparisons.
 2. Open the dashboard on your phone or PC and choose **Import CSV files**. Select one or more exports from Downloads.
-3. **Signal inventory** starts with unreviewed names across **All imports**. Switch to **Selected snapshot** to review a single export, then choose **New in selected snapshot** to focus on names first seen there.
+3. Open a snapshot to search and sort its readings, filter by radio, device type, or watch status, and open a row’s **Details** to act on its exact name or address. Use **Compare uploads** for archive-wide review and repeated sightings.
 4. Filter by inferred device type or search by broadcast name. Check individual signals, check the table header for the current page, or click **Select all matching** to include every page. Apply **Mark Known** or **Ignore** to the selection. Open a name for evidence, aliases, and individual status changes. Labels and statuses are stored in SQLite.
 5. Open a name's snapshot map to see which of the last 24 exports contained it. Select a square to review that export. The signal chart shows its strongest saved reading in each matching export.
 
@@ -38,7 +38,7 @@ Coordinates stay in your dashboard database. Enable **Load OpenStreetMap tiles**
 
 ### Import rules
 
-Under **Signal inventory → Import rules**, choose **Device type → Printer → Ignore** and add the rule. You can also match text anywhere in a broadcast name, regardless of case. Rules run in the order added and apply to named signals without a saved label. Use **Apply to existing unlabeled signals** to run them against the archive. Removing a rule stops future applications of it. Use the inventory status controls to revise earlier labels.
+Under **Rules → Import rules**, choose **Device type → Printer → Ignore** and add the rule. You can also match text anywhere in a broadcast name, regardless of case. Rules run in the order added and apply to named signals without a saved label. Use **Apply to existing unlabeled signals** to run them against the archive. Removing a rule stops future applications of it. Use the inventory status controls to revise earlier labels.
 
 Choose **Name matches regex** to save a case-insensitive [RE2 pattern](https://github.com/google/re2/wiki/Syntax). Use `^UKNOWN_` to match names beginning with that prefix, or `^(UKNOWN|UNKNOWN)_` to match both spellings.
 
@@ -54,10 +54,12 @@ Phone mutes hide matching rows in snapshot details. Use **Show phone-muted readi
 
 ### Send rules back to Android
 
-Use **Watch address** or **Mute address** in a snapshot row that includes a MAC address. If the export only includes a name, the row offers name rules. You can also open a name in the inventory and choose **Watch this name on phone** or **Mute this name on phone**. The rule applies on the dashboard as soon as it is saved.
+Open a snapshot row’s **Details** to use exact name and address rules. The dialog shows any matching exact rules already imported from Android or queued on the dashboard. Duplicate actions for the same radio and matcher reuse the existing rule. You can also open a name in **Compare uploads** to add a name rule.
 
 Go to **Rules to send to your phone → Download phone rules**. Move the JSON file to the phone and choose **Watch rules → Import dashboard rules**. Import replaces the action for an identical matcher and keeps other phone rules. Removing a rule from the dashboard download list leaves any copies you previously imported on the phone.
 
 The importer recognizes the app's timestamped filenames and uses the upload time for other filenames. It skips byte-identical files already in the archive. Snapshots can overlap and can reuse broadcast names. The CSV carries one latest RSSI and a sample count per observation, so the graphs describe saved observations and comparisons across exports.
+
+Use **Export full archive** for a ZIP containing a consistent SQLite backup, the stored snapshot, observation, and GPS tables as CSV, and rules and labels as JSON. The ZIP contains the data the dashboard retained from your imports, including opted-in GPS points and addresses.
 
 For a local preview without Docker, run `python -m pip install -r requirements.txt` and `python server.py` in this directory, then open `http://127.0.0.1:8080`.

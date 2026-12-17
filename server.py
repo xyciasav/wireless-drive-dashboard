@@ -4,7 +4,10 @@ import io
 import json
 import os
 import re
+import shutil
 import sqlite3
+import tempfile
+import zipfile
 from contextlib import closing
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -22,7 +25,7 @@ UNNAMED_RADIOS = {"UNNAMED_BLE": "BLE", "UNNAMED_WIFI": "WIFI"}
 PHONE_FIELDS = {"NAME", "NAME_REGEX", "WIFI_ADDRESS", "BLUETOOTH_ADDRESS", "BLE_COMPANY", "BLE_SERVICE"} | UNNAMED_RADIOS.keys()
 TYPE_PATTERNS = (
     ("Camera", r"camera|dashcam|\bviofo\b|\bblackvue\b|\bthinkware\b|\bgopro\b"),
-    ("Vehicle equipment", r"infotainment|car audio|carplay|hotspot.*chevrolet|chevrolet.*hotspot|diagnostic adapter|\bvolkswagen ble service\b|^my[ -]+vw\b|^(?:my)?chevrolet[ -]?[a-f0-9]+$|^direct-[a-z0-9]+-car[ -]"),
+    ("Vehicle equipment", r"vehicle equipment|infotainment|car audio|carplay|hotspot.*chevrolet|chevrolet.*hotspot|diagnostic adapter|\bvolkswagen ble service\b|^my[ -]+vw\b|^(?:my)?chevrolet[ -]?[a-f0-9]+$|^direct-[a-z0-9]+-car[ -]"),
     ("Phone or tablet", r"\biphone\b|\bipad\b|\bgalaxy (?:s\d|tab)|\bpixel[ _-]+\d"),
     ("Computer", r"computer|windows pc|\bmacbook\b|\bthinkpad\b|\bchromebook\b|^(?:desktop|laptop)-"),
     ("Audio", r"\bairpods\b|\bsoundlink\b|\bspeaker\b|\bheadphones\b|\bjbl (?:flip|charge)\b"),
@@ -41,6 +44,7 @@ ASSETS = {
 }
 RECEPTION_EVENTS = {"FIRST_MATCH", "RETURNED", "STRONGER"}
 MAP_POINT_LIMIT = 1_200
+CLASSIFICATION_FIELDS = {"rule", "category", "subcategory", "manufacturer", "equipment", "confidence", "source"}
 
 
 def connect():
@@ -116,7 +120,7 @@ def initialize():
         with db:
             db.execute("BEGIN IMMEDIATE")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(readings)")}
-            for column in ("address", "company_ids", "service_ids"):
+            for column in ("address", "company_ids", "service_ids", "classification"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE readings ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             if "name_exported" not in columns:
@@ -138,6 +142,16 @@ def read_phone_rules(db):
     return json.loads(row["rules"]) if row else []
 
 
+def phone_rule_key(rule):
+    field = rule["field"]
+    value = rule["value"]
+    if field.endswith("_ADDRESS"):
+        value = normalize_address(value)
+    elif field != "NAME_REGEX":
+        value = value.casefold()
+    return rule["radio"], field, value, rule["exact"] if field == "NAME" else False
+
+
 def phone_export_document(db):
     rules = [
         dict(label=row["label"], radio=row["radio"], field=row["field"], value=row["value"],
@@ -145,6 +159,22 @@ def phone_export_document(db):
         for row in db.execute("SELECT * FROM phone_rule_exports ORDER BY label, radio, field, value_key")
     ]
     return {"format": "wireless-awareness-rules", "version": 1, "rules": rules}
+
+
+def phone_exact_rules(db):
+    exact = {}
+    for origin, rules in (("phone", read_phone_rules(db)), ("dashboard", phone_export_document(db)["rules"])):
+        for rule in rules:
+            if rule["field"] == "NAME" and rule["exact"]:
+                value = rule["value"].casefold()
+            elif rule["field"] in {"WIFI_ADDRESS", "BLUETOOTH_ADDRESS"}:
+                value = normalize_address(rule["value"])
+            else:
+                continue
+            exact[(rule["radio"], rule["field"], value)] = {
+                "action": "mute" if rule["mute"] else "watch", "origin": origin
+            }
+    return exact
 
 
 def save_phone_export_rule(db, payload):
@@ -161,12 +191,16 @@ def save_phone_export_rule(db, payload):
     with db:
         if payload.get("remove") is True:
             db.execute("DELETE FROM phone_rule_exports WHERE radio = ? AND field = ? AND value_key = ?", key)
-            return
+            return "removed"
         if type(payload.get("mute")) is not bool:
             raise ValueError("Choose Watch or Mute.")
         column = "name_key" if field == "NAME" else "address"
         if not db.execute(f"SELECT 1 FROM readings WHERE radio = ? AND {column} = ?", (radio, key[2])).fetchone():
             raise ValueError("The upload does not contain this name or address.")
+        action = "mute" if payload["mute"] else "watch"
+        previous = phone_exact_rules(db).get(key)
+        if previous and previous["action"] == action:
+            return "already_" + previous["origin"]
         label = payload.get("label", "").strip()[:80] or value[:80]
         db.execute("""
             INSERT INTO phone_rule_exports(radio, field, value_key, value, label, mute)
@@ -174,13 +208,14 @@ def save_phone_export_rule(db, payload):
             ON CONFLICT(radio, field, value_key) DO UPDATE SET
                 value = excluded.value, label = excluded.label, mute = excluded.mute
         """, (*key, value, label, payload["mute"]))
+    return "queued"
 
 
 def import_phone_rules(db, document):
     if (not isinstance(document, dict) or document.get("format") != "wireless-awareness-rules"
             or document.get("version") != 1 or not isinstance(document.get("rules"), list)):
         raise ValueError("Choose a Wireless Awareness rules JSON file.")
-    rules = []
+    unique = {}
     for rule in document["rules"]:
         if (not isinstance(rule, dict) or rule.get("field") not in PHONE_FIELDS
                 or rule.get("radio") not in RADIOS | {""}
@@ -196,18 +231,22 @@ def import_phone_rules(db, document):
                 compile_name_pattern(rule["value"])
             except re2.error:
                 raise ValueError("The rules file contains an invalid phone regex.") from None
-        rules.append({key: rule[key] for key in ("label", "value", "field", "radio", "exact", "mute")})
+        identity = phone_rule_key(rule)
+        if identity not in unique or (rule["mute"] and not unique[identity]["mute"]):
+            unique[identity] = {key: rule[key] for key in ("label", "value", "field", "radio", "exact", "mute")}
+    rules = list(unique.values())
     with db:
         db.execute("INSERT OR REPLACE INTO phone_rules(id, rules) VALUES (1, ?)", (json.dumps(rules),))
     return {"muted": sum(rule["mute"] for rule in rules), "watched": sum(not rule["mute"] for rule in rules)}
 
 
 def register_phone_rule_matcher(db):
-    def key(rule):
-        value = rule["value"] if rule["field"] == "NAME_REGEX" else rule["value"].casefold()
-        return rule["radio"], rule["field"], value, rule["exact"]
-
-    combined = {key(rule): rule for rule in read_phone_rules(db) + phone_export_document(db)["rules"]}
+    combined = {}
+    for rule in read_phone_rules(db):
+        identity = phone_rule_key(rule)
+        if identity not in combined or rule["mute"]:
+            combined[identity] = rule
+    combined.update((phone_rule_key(rule), rule) for rule in phone_export_document(db)["rules"])
     rules = sorted(combined.values(), key=lambda rule: not rule["mute"])
     for rule in rules:
         if rule["field"] == "NAME_REGEX":
@@ -259,6 +298,16 @@ def parse_reception_points(raw):
     return points
 
 
+def parse_classification(raw):
+    if not raw:
+        return ""
+    value = json.loads(raw)
+    if (not isinstance(value, dict) or set(value) != CLASSIFICATION_FIELDS
+            or any(not isinstance(part, str) or len(part) > 160 for part in value.values())):
+        raise ValueError
+    return json.dumps(value)
+
+
 def load_csv(payload):
     reader = csv.DictReader(io.StringIO(payload.decode("utf-8-sig"), newline=""), strict=True)
     if not reader.fieldnames or not FIELDS.issubset(reader.fieldnames):
@@ -279,6 +328,7 @@ def load_csv(payload):
             hint = (row.get("equipment_hint") or "").strip()
             if len(name) > 4096 or len(hint) > 4096:
                 raise ValueError
+            classification = parse_classification(row.get("vehicle_classification"))
             index = number - 1
             locations.extend((index, *point) for point in parse_reception_points(row.get("reception_points")))
         except (ValueError, AttributeError, TypeError, KeyError):
@@ -287,7 +337,7 @@ def load_csv(payload):
         company_ids = (row.get("ble_company_ids") or "").strip().casefold()
         service_ids = (row.get("ble_service_ids") or "").strip().casefold()
         rows.append((radio, rssi, age, samples, name, name.casefold(), hint, address, company_ids, service_ids,
-                     int(row.get("broadcast_name") is not None), index))
+                     int(row.get("broadcast_name") is not None), index, classification))
     if not rows:
         raise ValueError("The CSV contains no readings.")
     return rows, locations
@@ -318,8 +368,8 @@ def import_snapshot(db, filename, payload):
         snapshot_id = cursor.lastrowid
         db.executemany("""INSERT INTO readings
                        (snapshot_id, radio, rssi, age, samples, name, name_key, hint, address, company_ids, service_ids,
-                        name_exported, reading_index)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        name_exported, reading_index, classification)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        ((snapshot_id, *row) for row in rows))
         db.executemany("""INSERT INTO reception_points(snapshot_id, reading_index, time_ms, latitude, longitude, accuracy, rssi, event)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -470,6 +520,34 @@ def reception_map(db, params):
             "limited": len(rows) > MAP_POINT_LIMIT}
 
 
+def write_archive(db, destination):
+    backup = destination / "wireless-dashboard.sqlite3"
+    with closing(sqlite3.connect(backup)) as copy:
+        copy.row_factory = sqlite3.Row
+        db.backup(copy)
+        copy.execute("PRAGMA journal_mode = DELETE")
+        archive_path = destination / "wireless-archive.zip"
+        with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.write(backup, backup.name)
+            for table in ("snapshots", "readings", "reception_points"):
+                with archive.open(f"{table}.csv", "w", force_zip64=True) as member, io.TextIOWrapper(member, encoding="utf-8", newline="") as stream:
+                    rows = copy.execute(f"SELECT * FROM {table}")
+                    writer = csv.writer(stream)
+                    writer.writerow(column[0] for column in rows.description)
+                    for row in rows:
+                        writer.writerow(("'" + value if isinstance(value, str)
+                                         and value.lstrip().startswith(("=", "-", "+", "@")) else value)
+                                        for value in row)
+            metadata = {
+                "labels": [dict(row) for row in copy.execute("SELECT * FROM signal_labels")],
+                "triage_rules": [dict(row) for row in copy.execute("SELECT * FROM triage_rules ORDER BY id")],
+                "imported_phone_rules": read_phone_rules(copy),
+                "rules_to_send_to_phone": phone_export_document(copy),
+            }
+            archive.writestr("rules-and-labels.json", json.dumps(metadata, indent=2))
+    return archive_path
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
     def send_data(self, status, content_type, data):
         self.send_response(status)
@@ -492,6 +570,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_data(200, mime, (ROOT / "static" / filename).read_bytes())
             return
         with closing(connect()) as db:
+            if url.path == "/api/archive.zip":
+                with tempfile.TemporaryDirectory(dir=DATA) as directory:
+                    export = write_archive(db, Path(directory))
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Disposition", 'attachment; filename="wireless-archive.zip"')
+                    self.send_header("Content-Length", str(export.stat().st_size))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    with export.open("rb") as source:
+                        shutil.copyfileobj(source, self.wfile)
+                return
             if url.path == "/api/snapshots":
                 rows = db.execute("""
                     SELECT s.id, s.filename, s.captured_at, s.time_source, COUNT(*) AS total,
@@ -503,7 +593,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif re.fullmatch(r"/api/snapshots/\d{1,15}", url.path):
                 register_phone_rule_matcher(db)
                 rows = db.execute("""
-                    SELECT radio, rssi, age, samples, name, hint, address,
+                    SELECT radio, rssi, age, samples, name, hint, address, classification,
                            phone_state(radio, name, name_key, name_exported,
                                        address, company_ids, service_ids) AS phone_state
                     FROM readings WHERE snapshot_id = ?
@@ -553,8 +643,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             data = [dict(row) for row in rows]
             if url.path.startswith("/api/snapshots/"):
+                exact = phone_exact_rules(db)
                 for row in data:
                     row.update(signal_type(row["name"], row["hint"]))
+                    row["classification"] = json.loads(row["classification"]) if row["classification"] else None
+                    radio, name, address = row["radio"], row["name"].casefold(), row["address"]
+                    field = "WIFI_ADDRESS" if radio == "WIFI" else "BLUETOOTH_ADDRESS"
+                    row["rule_actions"] = {
+                        "name": exact.get((radio, "NAME", name)) or exact.get(("", "NAME", name)),
+                        "address": exact.get((radio, field, address)) or exact.get(("", field, address)),
+                    }
             self.send_json(200, data)
 
     def do_POST(self):
@@ -625,14 +723,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 raise ValueError("Invalid phone rule.")
             payload = json.loads(self.rfile.read(length))
             with closing(connect()) as db:
-                save_phone_export_rule(db, payload)
+                status = save_phone_export_rule(db, payload)
         except (KeyError, TypeError, AttributeError):
             self.send_json(400, {"error": "Invalid phone rule."})
             return
         except ValueError as error:
             self.send_json(400, {"error": str(error)})
             return
-        self.send_json(200, {"saved": True})
+        self.send_json(200, {"status": status})
 
     def update_triage_rules(self, path):
         if self.headers.get_content_type() != "application/json":

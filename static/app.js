@@ -10,7 +10,8 @@ let readings = [];
 let selected = null;
 let detailRequest = 0;
 let page = 0;
-const pageSize = 100;
+const pageSize = 50;
+let activeReading = null;
 let nameHistory = [];
 let historyRequest = 0;
 let inventoryPage = 0;
@@ -42,13 +43,15 @@ function tableRows(id, rows, empty) {
   target.replaceChildren();
   for (const cells of rows) {
     const row = make("tr", undefined, target);
-    cells.forEach((cell) => {
-      if (cell instanceof HTMLElement) {
-        make("td", undefined, row).append(cell);
-      } else if (Array.isArray(cell)) {
-        const field = make("td", cell[0], row);
+    const headers = target.closest("table").querySelectorAll("thead th");
+    cells.forEach((cell, index) => {
+      const field = make("td", undefined, row);
+      if (headers[index]) field.dataset.label = headers[index].textContent;
+      if (cell instanceof HTMLElement) field.append(cell);
+      else if (Array.isArray(cell)) {
+        field.textContent = cell[0];
         if (cell[1]) make("small", cell[1], field);
-      } else make("td", cell, row);
+      } else field.textContent = cell;
     });
   }
   if (!rows.length) {
@@ -129,26 +132,79 @@ function draw() {
 
 function renderReadings() {
   const query = byId("reading-search").value.trim().toLowerCase();
-  const showMuted = byId("show-phone-muted").checked;
-  const filtered = readings.filter((row) => (showMuted || row.phone_state !== "ignored") &&
-    [row.name, row.radio, radioName[row.radio], row.hint].some((field) => field.toLowerCase().includes(query)));
+  const radio = byId("reading-radio").value;
+  const selectedType = byId("reading-type").value;
+  const selectedCategory = byId("reading-category").value;
+  const confidence = byId("reading-confidence").value;
+  const rule = byId("reading-rule").value;
+  const sort = byId("reading-sort").value;
+  const showMuted = byId("show-phone-muted").checked || rule === "ignored";
+  const typesPresent = new Set();
+  const categoriesPresent = new Set();
+  const filtered = readings.filter((row) => {
+    if ((!showMuted && row.phone_state === "ignored") || (radio && row.radio !== radio)) return false;
+    if (rule && (rule === "unruled" ? row.phone_state : row.phone_state !== rule)) return false;
+    if (confidence && row.classification?.confidence !== confidence) return false;
+    if (![row.name, row.address, row.radio, row.hint, row.type,
+      row.classification?.manufacturer, row.classification?.category]
+      .some((field) => (field || "").toLowerCase().includes(query))) return false;
+    typesPresent.add(row.type);
+    if (row.classification?.category) categoriesPresent.add(row.classification.category);
+    return (!selectedType || row.type === selectedType) &&
+      (!selectedCategory || row.classification?.category === selectedCategory);
+  });
+  for (const [id, label, values, selectedValue] of [
+    ["reading-type", "All types", typesPresent, selectedType],
+    ["reading-category", "All categories", categoriesPresent, selectedCategory]
+  ]) {
+    const control = byId(id);
+    control.replaceChildren();
+    make("option", label, control).value = "";
+    if (selectedValue) values.add(selectedValue);
+    for (const value of [...values].sort()) make("option", value, control).value = value;
+    control.value = selectedValue;
+  }
+  const strongest = (a, b) => (b.rssi ?? -Infinity) - (a.rssi ?? -Infinity);
+  filtered.sort({
+    strongest, recent: (a, b) => a.age - b.age || strongest(a, b),
+    name: (a, b) => a.name.localeCompare(b.name) || strongest(a, b),
+    samples: (a, b) => b.samples - a.samples || strongest(a, b)
+  }[sort] || strongest);
+  page = Math.min(page, Math.max(0, Math.ceil(filtered.length / pageSize) - 1));
   const start = page * pageSize;
   byId("previous").disabled = page === 0;
   byId("next").disabled = start + pageSize >= filtered.length;
-  byId("reading-count").textContent = filtered.length ? `Rows ${number(start + 1)}–${number(Math.min(start + pageSize, filtered.length))} of ${number(filtered.length)} · RSSI in dBm` : "";
+  byId("reading-count").textContent = filtered.length ?
+    `Rows ${number(start + 1)}–${number(Math.min(start + pageSize, filtered.length))} of ${number(filtered.length)}` :
+    `${number(readings.length)} observations in this snapshot`;
   tableRows("readings", filtered.slice(start, start + pageSize).map((row) => [
     [row.name || "Unnamed or redacted", [row.address, row.type, row.hint,
-      { ignored: "Phone mute", saved: "Phone watch" }[row.phone_state]].filter(Boolean).join(" · ")],
-    radioName[row.radio], row.rssi ?? "—",
-    row.age + " s", number(row.samples), readingRuleActions(row)
+      { ignored: "Muted", saved: "Watched" }[row.phone_state]].filter(Boolean).join(" · ")],
+    radioName[row.radio], row.rssi === null ? "—" : row.rssi + " dBm",
+    row.age + " s", number(row.samples), readingDetailsButton(row)
   ]), "No matching readings.");
+}
+
+function readingDetailsButton(row) {
+  const button = make("button", "Details");
+  button.type = "button";
+  button.className = "name-link drill-button";
+  button.setAttribute("aria-label", "Details for " + (row.name || row.address || "unnamed signal"));
+  button.addEventListener("click", () => {
+    byId("reading-detail-status").textContent = "";
+    showReading(row, true);
+  });
+  return button;
 }
 
 function renderSnapshots() {
   const list = byId("snapshots");
   list.replaceChildren();
-  if (!snapshots.length) make("p", "Your imported drives will appear here.", list);
+  const query = byId("snapshot-search").value.trim().toLowerCase();
+  const visible = snapshots.some((row) => [row.filename, date(row.captured_at)].some((part) => part.toLowerCase().includes(query)));
+  if (!visible) make("p", snapshots.length ? "No matching snapshots." : "Your imported drives will appear here.", list);
   snapshots.forEach((row, index) => {
+    if (![row.filename, date(row.captured_at)].some((part) => part.toLowerCase().includes(query))) return;
     const button = make("button", "#" + (snapshots.length - index) + " · " + date(row.captured_at), list);
     button.type = "button";
     button.setAttribute("aria-pressed", String(row.id === selected));
@@ -173,7 +229,7 @@ async function selectSnapshot(snapshot) {
   snapshotReception.load({ snapshot: snapshot.id, muted: byId("show-phone-muted").checked ? "1" : "0" });
   renderReadings();
   draw();
-  await loadNames();
+  if (byId("inventory").open) await loadNames();
 }
 
 let nameRequest = 0;
@@ -330,7 +386,8 @@ async function refresh(preferred) {
     ["hint-count", snapshots.reduce((sum, item) => sum + item.hints, 0)]
   ]) byId(id).textContent = number(value);
   const snapshot = snapshots.find((item) => item.id === preferred) || snapshots[0];
-  await (snapshot ? selectSnapshot(snapshot) : loadNames());
+  if (snapshot) await selectSnapshot(snapshot);
+  else if (byId("inventory").open) await loadNames();
   renderSnapshots();
   draw();
 }
@@ -360,7 +417,28 @@ byId("files").addEventListener("change", async (event) => {
   ].join(" · ");
   refresh(latest).catch(report);
 });
+byId("snapshot-search").addEventListener("input", renderSnapshots);
+for (const id of ["reading-radio", "reading-type", "reading-category", "reading-confidence", "reading-rule", "reading-sort"]) {
+  byId(id).addEventListener("change", () => { page = 0; renderReadings(); });
+}
 byId("reading-search").addEventListener("input", () => { page = 0; renderReadings(); });
+byId("reset-reading-filters").addEventListener("click", () => {
+  for (const id of ["reading-search", "reading-radio", "reading-type", "reading-category", "reading-confidence", "reading-rule"]) byId(id).value = "";
+  byId("reading-sort").value = "strongest";
+  const muted = byId("show-phone-muted");
+  muted.checked = false;
+  muted.dispatchEvent(new Event("change"));
+});
+for (const element of document.querySelectorAll(".details-panel, .timeline-panel, #inventory")) {
+  element.addEventListener("toggle", () => {
+    if (!element.open) return;
+    draw();
+    if (element.id === "inventory") loadNames().catch(report);
+  });
+}
+for (const link of document.querySelectorAll('nav a[href="#inventory"], nav a[href="#rule-center"]')) {
+  link.addEventListener("click", () => { document.querySelector(link.getAttribute("href")).open = true; });
+}
 byId("show-phone-muted").addEventListener("change", () => {
   page = 0;
   renderReadings();
@@ -536,45 +614,110 @@ async function loadPhoneRules() {
   }
 }
 
-function readingRuleActions(row) {
-  const actions = make("div");
-  const field = row.address ? (row.radio === "WIFI" ? "WIFI_ADDRESS" : "BLUETOOTH_ADDRESS") : "NAME";
-  const value = row.address || row.name;
-  if (!value) {
-    actions.textContent = "—";
-    return actions;
+function showReading(row, open = false) {
+  activeReading = row;
+  const dialog = byId("reading-detail");
+  byId("reading-detail-title").textContent = row.name || "Unnamed signal";
+  const meta = byId("reading-detail-meta");
+  meta.replaceChildren();
+  for (const [label, value] of [
+    ["Address", row.address], ["Radio", radioName[row.radio]],
+    ["Signal", row.rssi === null ? "Unavailable" : row.rssi + " dBm"], ["Sample count", number(row.samples)],
+    ["Device type", row.type], ["Equipment hint", row.hint],
+    ["Manufacturer", row.classification?.manufacturer], ["Category", row.classification?.category],
+    ["Subcategory", row.classification?.subcategory], ["Confidence", row.classification?.confidence],
+    ["Matched rule", row.classification ? `${row.classification.rule} · ${row.classification.source}` : ""]
+  ]) {
+    if (!value) continue;
+    make("dt", label, meta);
+    make("dd", value, meta);
   }
-  const scope = row.address ? "address" : "name";
-  for (const mute of [false, true]) {
-    const button = make("button", `${mute ? "Mute" : "Watch"} ${scope}`, actions);
-    button.type = "button";
-    button.className = "name-link";
-    button.addEventListener("click", () => savePhoneExport(
-      { radio: row.radio, field, value, label: row.name || value, mute }, byId("reading-rule-status"), button
-    ));
+  const rules = byId("reading-detail-rules");
+  rules.replaceChildren();
+  for (const [scope, value] of [["name", row.name], ["address", row.address]]) {
+    if (!value) continue;
+    const box = make("div", undefined, rules);
+    const exact = row.rule_actions?.[scope];
+    make("strong", scope === "name" ? "Exact name" : "Exact address", box);
+    if (exact) make("small", `${exact.action === "mute" ? "Muted" : "Watched"} · ${exact.origin === "dashboard" ? "Dashboard rule" : "Imported phone rule"}`, box);
+    const actions = make("div", undefined, box);
+    actions.className = "pager";
+    for (const mute of [false, true]) {
+      const action = mute ? "mute" : "watch";
+      const button = make("button", `${mute ? "Mute" : "Watch"} ${scope}`, actions);
+      button.type = "button";
+      button.disabled = exact?.action === action;
+      const field = scope === "name" ? "NAME" : row.radio === "WIFI" ? "WIFI_ADDRESS" : "BLUETOOTH_ADDRESS";
+      button.addEventListener("click", () => savePhoneExport(
+        { radio: row.radio, field, value, label: row.name || value, mute }, byId("reading-detail-status"), button
+      ));
+    }
   }
+  const links = byId("reading-detail-links");
+  links.replaceChildren();
   if (row.address) {
-    const button = make("button", "Map address", actions);
+    const button = make("button", "Map this address", links);
     button.type = "button";
-    button.className = "name-link";
     button.addEventListener("click", () => {
+      dialog.close();
       byId("reset-snapshot-map").hidden = false;
       snapshotReception.load({ address: row.address, radio: row.radio,
-        muted: byId("show-phone-muted").checked ? "1" : "0" });
+        muted: byId("show-phone-muted").checked || row.phone_state === "ignored" ? "1" : "0" });
       byId("snapshot-reception").scrollIntoView({ block: "start" });
     });
   }
-  return actions;
+  if (row.name) {
+    const button = make("button", "Compare across uploads", links);
+    button.type = "button";
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        const payload = await request("/api/inventory?" + new URLSearchParams({ q: row.name, view: "all" }));
+        const matching = payload.items.find((item) => item.radio === row.radio && item.name.toLowerCase() === row.name.toLowerCase());
+        byId("inventory").open = true;
+        await showName(matching || { name: row.name, radio: row.radio, alias: "", type: row.type,
+          evidence: row.hint, state: row.phone_state || "review" });
+        dialog.close();
+        byId("name-detail").scrollIntoView({ block: "start" });
+      } catch (error) {
+        byId("reading-detail-status").textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+  if (open && !dialog.open) dialog.showModal();
+}
+
+async function refreshRuleState() {
+  const snapshotId = selected;
+  if (snapshotId !== null) {
+    const rows = await request("/api/snapshots/" + snapshotId);
+    if (selected !== snapshotId) return;
+    readings = rows;
+    renderReadings();
+    if (byId("reading-detail").open && activeReading) {
+      const current = rows.find((row) => row.radio === activeReading.radio &&
+        (activeReading.address ? row.address === activeReading.address : row.name === activeReading.name));
+      if (current) showReading(current);
+    }
+    snapshotReception.load();
+  }
+  if (byId("inventory").open) await loadNames();
 }
 
 async function savePhoneExport(rule, status, button) {
   button.disabled = true;
   try {
-    await postRule("/api/phone-export", rule);
-    status.textContent = rule.remove ? "Rule removed from future downloads." :
-      `${rule.mute ? "Mute" : "Watch"} saved. It will be included when you download your phone rules.`;
+    const result = await postRule("/api/phone-export", rule);
+    status.textContent = {
+      removed: "Rule removed from future downloads.",
+      already_dashboard: "This exact rule is already queued.",
+      already_phone: "This exact rule is already in the imported phone rules.",
+      queued: `${rule.mute ? "Mute" : "Watch"} saved. It will be included in the next rules download.`
+    }[result.status];
     resetInventory();
-    await Promise.all([loadPhoneExport(), refresh(selected)]);
+    await Promise.all([loadPhoneExport(), refreshRuleState()]);
   } catch (error) {
     status.textContent = error.message;
   } finally {
