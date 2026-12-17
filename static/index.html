@@ -46,8 +46,11 @@
     <section class="panel" id="inventory">
       <div class="section-head"><h2>Signal inventory</h2><label class="search">Search names or aliases <input id="name-search" type="search" placeholder="Try My VW"></label></div>
       <div class="filters">
+        <label class="search">Scope <select id="signal-scope">
+          <option value="archive">All imports</option><option value="snapshot">Selected snapshot</option>
+        </select></label>
         <label class="search">Show <select id="signal-view">
-          <option value="new">New in selected snapshot</option><option value="review">Needs review</option>
+          <option value="review">Needs review</option><option value="new" disabled>New in selected snapshot</option>
           <option value="saved">Saved</option><option value="known">Known</option>
           <option value="ignored">Ignored</option><option value="all">All</option>
         </select></label>
@@ -55,7 +58,15 @@
       </div>
       <p class="note" id="inventory-count"></p>
       <p class="note">Types are inferred from the app hint or broadcast name. Names are grouped by radio.</p>
-      <div class="table-wrap"><table><thead><tr><th>Broadcast</th><th>Type</th><th>Radio</th><th>Snapshots</th><th>Strongest reading</th><th>Latest snapshot</th></tr></thead><tbody id="names"></tbody></table></div>
+      <div class="pager bulk-actions">
+        <button id="select-matching" type="button">Select all matching</button>
+        <button id="clear-selection" type="button">Clear selection</button>
+        <button id="bulk-known" type="button">Mark Known</button>
+        <button id="bulk-ignore" type="button">Ignore</button>
+      </div>
+      <p class="note" id="selection-count" aria-live="polite"></p>
+      <p class="note" id="bulk-status" role="status"></p>
+      <div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="select-page" aria-label="Select this page"></th><th>Broadcast</th><th>Type</th><th>Radio</th><th>Snapshots</th><th>Strongest reading</th><th>Latest snapshot</th></tr></thead><tbody id="names"></tbody></table></div>
       <div class="pager"><button id="inventory-previous" type="button">Previous</button><button id="inventory-next" type="button">Next</button></div>
       <div id="name-detail" hidden>
         <h2 id="name-history-title"></h2>

@@ -138,11 +138,12 @@ def signal_type(name, hint):
     return {"type": "Unknown", "evidence": hint or ""}
 
 
-def inventory(db, params):
+def matching_signals(db, params):
     query = params.get("q", [""])[0].casefold()[:150]
     view = params.get("view", ["review"])[0]
     category = params.get("type", [""])[0]
     snapshot = params.get("snapshot", [""])[0]
+    scoped = params.get("scope", ["archive"])[0] == "snapshot"
     focus = db.execute("SELECT id, captured_at FROM snapshots WHERE id = ?", (snapshot,)).fetchone()
     rows = db.execute("""
         SELECT MIN(r.name) AS name, r.name_key, r.radio, MAX(r.hint) AS hint,
@@ -160,6 +161,8 @@ def inventory(db, params):
     types = {}
     for raw in rows:
         row = dict(raw)
+        if scoped and not row["in_focus"]:
+            continue
         row["new"] = bool(focus and row["in_focus"] and row["first_snapshot"] == focus["captured_at"])
         if view == "new":
             if row["state"] != "review" or not row["new"]:
@@ -172,6 +175,11 @@ def inventory(db, params):
         types[row["type"]] = types.get(row["type"], 0) + 1
         if not category or category == row["type"]:
             results.append(row)
+    return results, types
+
+
+def inventory(db, params):
+    results, types = matching_signals(db, params)
     try:
         page = max(0, int(params.get("page", ["0"])[0]))
     except ValueError:
@@ -249,6 +257,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/signal-bulk":
+            self.save_bulk_state()
+            return
         if path == "/api/signal-label":
             self.save_signal_label()
             return
@@ -299,6 +310,54 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 ON CONFLICT(name_key, radio) DO UPDATE SET alias = excluded.alias, state = excluded.state
             """, (name, radio, alias, state))
         self.send_json(200, {"alias": alias, "state": state})
+
+    def save_bulk_state(self):
+        if self.headers.get_content_type() != "application/json":
+            self.send_json(415, {"error": "Send a JSON selection."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= MAX_BYTES:
+                raise ValueError
+            payload = json.loads(self.rfile.read(length))
+            state = payload["state"]
+            if state not in {"known", "ignored"}:
+                raise ValueError
+            filters = payload.get("filters")
+            if filters is not None:
+                allowed = {"q", "view", "type", "snapshot", "scope"}
+                if not isinstance(filters, dict) or any(
+                    key not in allowed or not isinstance(value, str) for key, value in filters.items()
+                ):
+                    raise ValueError
+            else:
+                signals = payload["signals"]
+                if not isinstance(signals, list) or not signals:
+                    raise ValueError
+                keys = set()
+                for signal in signals:
+                    name, radio = signal["name"].strip().casefold(), signal["radio"]
+                    if not name or len(name) > 4096 or radio not in RADIOS:
+                        raise ValueError
+                    keys.add((name, radio))
+        except (ValueError, TypeError, AttributeError, KeyError):
+            self.send_json(400, {"error": "Invalid bulk signal selection."})
+            return
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if filters is not None:
+                matched, _ = matching_signals(db, {key: [value] for key, value in filters.items()})
+                keys = {(row["name_key"], row["radio"]) for row in matched}
+            before = db.total_changes
+            db.executemany("""
+                INSERT INTO signal_labels(name_key, radio, state)
+                SELECT ?, ?, ?
+                WHERE EXISTS (SELECT 1 FROM readings WHERE name_key = ? AND radio = ?)
+                ON CONFLICT(name_key, radio) DO UPDATE SET state = excluded.state
+                WHERE signal_labels.state <> excluded.state
+            """, ((name, radio, state, name, radio) for name, radio in keys))
+            updated = db.total_changes - before
+        self.send_json(200, {"updated": updated})
 
 
 if __name__ == "__main__":

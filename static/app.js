@@ -13,6 +13,12 @@ let nameHistory = [];
 let historyRequest = 0;
 let inventoryPage = 0;
 let activeSignal = null;
+const signalSelection = new Map();
+let selectAllMatching = false;
+let inventoryItems = [];
+let inventoryTotal = 0;
+let inventoryFilter = null;
+let bulkSaving = false;
 
 async function request(path, options) {
   const response = await fetch(path, options);
@@ -45,7 +51,7 @@ function tableRows(id, rows, empty) {
   if (!rows.length) {
     const row = make("tr", undefined, target);
     const cell = make("td", empty, row);
-    cell.colSpan = 6;
+    cell.colSpan = id === "names" ? 7 : 5;
   }
 }
 
@@ -148,6 +154,7 @@ function renderSnapshots() {
 async function selectSnapshot(snapshot) {
   const generation = ++detailRequest;
   selected = snapshot.id;
+  if (byId("signal-scope").value === "snapshot") resetInventory();
   inventoryPage = 0;
   renderSnapshots();
   const rows = await request("/api/snapshots/" + snapshot.id);
@@ -200,11 +207,16 @@ async function loadNames() {
   const type = byId("signal-type").value;
   const params = new URLSearchParams({
     q: byId("name-search").value.trim(), view: byId("signal-view").value,
-    type, snapshot: selected ?? "", page: inventoryPage
+    type, snapshot: selected ?? "", scope: byId("signal-scope").value
   });
+  const filter = Object.fromEntries(params);
+  params.set("page", inventoryPage);
   const result = await request("/api/inventory?" + params);
   if (generation !== nameRequest) return;
   inventoryPage = result.page;
+  inventoryItems = result.items;
+  inventoryTotal = result.total;
+  inventoryFilter = filter;
   const select = byId("signal-type");
   select.replaceChildren();
   make("option", "All types", select).value = "";
@@ -217,14 +229,86 @@ async function loadNames() {
   byId("inventory-count").textContent = result.total ? `${number(result.total)} matching names` : "";
   byId("inventory-previous").disabled = inventoryPage === 0;
   byId("inventory-next").disabled = (inventoryPage + 1) * 100 >= result.total;
-  tableRows("names", result.items.map((item) => {
+  renderInventoryRows();
+}
+
+const signalKey = (item) => JSON.stringify([item.radio, item.name_key]);
+
+function updateBulkControls() {
+  const count = selectAllMatching ? inventoryTotal : signalSelection.size;
+  const pageSelected = inventoryItems.filter((item) => signalSelection.has(signalKey(item))).length;
+  const pageToggle = byId("select-page");
+  pageToggle.checked = selectAllMatching || (inventoryItems.length > 0 && pageSelected === inventoryItems.length);
+  pageToggle.indeterminate = !selectAllMatching && pageSelected > 0 && pageSelected < inventoryItems.length;
+  pageToggle.disabled = bulkSaving || selectAllMatching || !inventoryItems.length;
+  byId("select-matching").disabled = bulkSaving || !inventoryTotal || selectAllMatching || !inventoryFilter;
+  for (const id of ["clear-selection", "bulk-known", "bulk-ignore"]) byId(id).disabled = bulkSaving || !count;
+  byId("selection-count").textContent = selectAllMatching
+    ? `All ${number(count)} matching names selected`
+    : count ? `${number(count)} selected` : "";
+}
+
+function renderInventoryRows() {
+  tableRows("names", inventoryItems.map((item) => {
+    const check = make("input");
+    check.type = "checkbox";
+    check.checked = selectAllMatching || signalSelection.has(signalKey(item));
+    check.disabled = selectAllMatching || bulkSaving;
+    check.setAttribute("aria-label", "Select " + (item.alias || item.name) + " on " + radioName[item.radio]);
+    check.addEventListener("change", () => {
+      if (check.checked) signalSelection.set(signalKey(item), { name: item.name, radio: item.radio });
+      else signalSelection.delete(signalKey(item));
+      updateBulkControls();
+    });
     const button = make("button", item.alias || item.name);
     button.type = "button";
     button.className = "name-link";
     button.addEventListener("click", () => showName(item).catch(report));
-    return [button, [item.type, item.new ? "New in selected snapshot" : ""], radioName[item.radio], number(item.snapshots),
+    return [check, button, [item.type, item.new ? "New in selected snapshot" : ""], radioName[item.radio], number(item.snapshots),
       item.strongest === null ? "—" : item.strongest + " dBm", date(item.latest_snapshot)];
   }), "No named broadcasts match this search.");
+  updateBulkControls();
+}
+
+function clearSelection() {
+  selectAllMatching = false;
+  signalSelection.clear();
+}
+
+function resetInventory() {
+  nameRequest++;
+  inventoryPage = 0;
+  clearSelection();
+  inventoryFilter = null;
+  inventoryItems = [];
+  inventoryTotal = 0;
+  renderInventoryRows();
+}
+
+async function saveBulk(state) {
+  if (bulkSaving) return;
+  const count = selectAllMatching ? inventoryTotal : signalSelection.size;
+  if (!count) return;
+  if (selectAllMatching && !window.confirm(`Mark all ${number(count)} matching names as ${state}?`)) return;
+  const selection = selectAllMatching
+    ? { filters: inventoryFilter }
+    : { signals: Array.from(signalSelection.values()) };
+  bulkSaving = true;
+  renderInventoryRows();
+  try {
+    const result = await request("/api/signal-bulk", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ state, ...selection })
+    });
+    clearSelection();
+    byId("bulk-status").textContent = `${number(result.updated)} updated.`;
+    await loadNames();
+  } catch (error) {
+    byId("bulk-status").textContent = error.message;
+  } finally {
+    bulkSaving = false;
+    renderInventoryRows();
+  }
 }
 
 function report(error) { byId("import-status").textContent = error.message; }
@@ -273,12 +357,35 @@ byId("next").addEventListener("click", () => { page++; renderReadings(); });
 let searchTimer;
 byId("name-search").addEventListener("input", () => {
   clearTimeout(searchTimer);
-  inventoryPage = 0;
+  resetInventory();
   searchTimer = setTimeout(() => loadNames().catch(report), 180);
 });
 for (const id of ["signal-view", "signal-type"]) {
-  byId(id).addEventListener("change", () => { inventoryPage = 0; loadNames().catch(report); });
+  byId(id).addEventListener("change", () => { resetInventory(); loadNames().catch(report); });
 }
+byId("signal-scope").addEventListener("change", () => {
+  const isArchive = byId("signal-scope").value === "archive";
+  const view = byId("signal-view");
+  view.querySelector('option[value="new"]').disabled = isArchive;
+  if (isArchive && view.value === "new") view.value = "review";
+  resetInventory();
+  loadNames().catch(report);
+});
+byId("select-page").addEventListener("change", (event) => {
+  for (const item of inventoryItems) {
+    if (event.currentTarget.checked) signalSelection.set(signalKey(item), { name: item.name, radio: item.radio });
+    else signalSelection.delete(signalKey(item));
+  }
+  renderInventoryRows();
+});
+byId("select-matching").addEventListener("click", () => {
+  signalSelection.clear();
+  selectAllMatching = true;
+  renderInventoryRows();
+});
+byId("clear-selection").addEventListener("click", () => { clearSelection(); renderInventoryRows(); });
+byId("bulk-known").addEventListener("click", () => saveBulk("known"));
+byId("bulk-ignore").addEventListener("click", () => saveBulk("ignored"));
 byId("inventory-previous").addEventListener("click", () => { inventoryPage--; loadNames().catch(report); });
 byId("inventory-next").addEventListener("click", () => { inventoryPage++; loadNames().catch(report); });
 byId("signal-edit").addEventListener("submit", async (event) => {

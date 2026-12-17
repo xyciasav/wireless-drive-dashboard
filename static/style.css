@@ -46,6 +46,9 @@ td, th { padding: 9px 8px; border-bottom: 1px solid #2b374a; }
 td:first-child { overflow-wrap: anywhere; }
 td:not(:first-child), th:not(:first-child) { white-space: nowrap; }
 .pager { display: flex; gap: 8px; margin-top: 10px; }
+.bulk-actions { flex-wrap: wrap; }
+#names td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
+#select-page, #names input[type="checkbox"] { accent-color: #78aaff; cursor: pointer; }
 .pager button, .name-link { color: #a5c8ff; background: #202a39; border: 1px solid #46566d; border-radius: 6px; padding: 6px 9px; cursor: pointer; font: inherit; }
 .pager button:disabled { opacity: .45; cursor: default; }
 .name-link { text-align: left; overflow-wrap: anywhere; }
