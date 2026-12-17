@@ -47,6 +47,10 @@ td:first-child { overflow-wrap: anywhere; }
 td:not(:first-child), th:not(:first-child) { white-space: nowrap; }
 .pager { display: flex; gap: 8px; margin-top: 10px; }
 .bulk-actions { flex-wrap: wrap; }
+.rules { margin: 12px 0; padding: 10px; border: 1px solid #46566d; border-radius: 8px; }
+.rules summary { cursor: pointer; color: #a5c8ff; }
+.rules [hidden] { display: none; }
+.rule-entry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid #344157; }
 #names td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
 #select-page, #names input[type="checkbox"] { accent-color: #78aaff; cursor: pointer; }
 .pager button, .name-link { color: #a5c8ff; background: #202a39; border: 1px solid #46566d; border-radius: 6px; padding: 6px 9px; cursor: pointer; font: inherit; }

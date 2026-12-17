@@ -28,6 +28,10 @@ The `wireless-data` Docker volume stores the SQLite database. Keep it when repla
 4. Filter by inferred device type or search by broadcast name. Check individual signals, check the table header for the current page, or click **Select all matching** to include every page. Apply **Mark Known** or **Ignore** to the selection. Open a name for evidence, aliases, and individual status changes. Labels and statuses are stored in SQLite.
 5. Open a name's snapshot map to see which of the last 24 exports contained it. Select a square to review that export. The signal chart shows its strongest saved reading in each matching export. CSV exports contain no coordinates.
 
+### Import rules
+
+Under **Signal inventory → Import rules**, choose **Device type → Printer → Ignore** and add the rule. You can also match text anywhere in a broadcast name, regardless of case. Rules run in the order added and apply to named signals without a saved label. Use **Apply to existing unlabeled signals** to run them against the archive. Removing a rule stops future applications of it. Use the inventory status controls to revise earlier labels.
+
 The importer recognizes the app's timestamped filenames and uses the upload time for other filenames. It skips byte-identical files already in the archive. Snapshots can overlap and can reuse broadcast names. The CSV carries one latest RSSI and a sample count per observation, so the graphs describe saved observations and comparisons across exports.
 
 For a local preview without Docker, run `python server.py` in this directory and open `http://127.0.0.1:8080`.

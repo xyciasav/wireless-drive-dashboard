@@ -58,6 +58,24 @@
       </div>
       <p class="note" id="inventory-count"></p>
       <p class="note">Types are inferred from the app hint or broadcast name. Names are grouped by radio.</p>
+      <details class="rules">
+        <summary>Import rules</summary>
+        <p class="note">The first matching rule handles unlabeled signals on import. Saved labels take priority.</p>
+        <form id="rule-form" class="filters">
+          <label class="search">Match <select id="rule-field">
+            <option value="type">Device type</option><option value="name">Name contains</option>
+          </select></label>
+          <label class="search" id="rule-type-field">Device type <select id="rule-type"></select></label>
+          <label class="search" id="rule-name-field" hidden>Name contains <input id="rule-name" type="text" maxlength="120"></label>
+          <label class="search">Action <select id="rule-action">
+            <option value="ignored">Ignore</option><option value="known">Mark Known</option>
+          </select></label>
+          <button class="button" type="submit">Add rule</button>
+        </form>
+        <div id="rule-list"></div>
+        <div class="pager"><button id="rules-apply" type="button" disabled>Apply to existing unlabeled signals</button></div>
+        <p class="note" id="rule-status" role="status"></p>
+      </details>
       <div class="pager bulk-actions">
         <button id="select-matching" type="button">Select all matching</button>
         <button id="clear-selection" type="button">Clear selection</button>

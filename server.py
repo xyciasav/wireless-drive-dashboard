@@ -23,7 +23,7 @@ TYPE_PATTERNS = (
     ("Computer", r"computer|windows pc|\bmacbook\b|\bthinkpad\b|\bchromebook\b|^(?:desktop|laptop)-"),
     ("Audio", r"\bairpods\b|\bsoundlink\b|\bspeaker\b|\bheadphones\b|\bjbl (?:flip|charge)\b"),
     ("Wearable", r"\b(?:apple watch|galaxy watch|fitbit)"),
-    ("Printer", r"\bprinter\b|\b(?:officejet|deskjet|laserjet|ecotank|pixma)\b"),
+    ("Printer", r"\bprinter\b|\b(?:officejet|deskjet|laserjet|ecotank|pixma)\b|\bbrother[ -]+(?:hl|dcp|mfc)[ -]"),
     ("TV or streaming", r"\b(?:roku|chromecast|fire tv|apple tv)\b"),
 )
 FIELDS = {"observation", "radio", "rssi_dbm", "age_seconds", "sample_count"}
@@ -71,6 +71,13 @@ def initialize():
                 alias TEXT NOT NULL DEFAULT '',
                 state TEXT NOT NULL DEFAULT 'review',
                 PRIMARY KEY (name_key, radio)
+            );
+            CREATE TABLE IF NOT EXISTS triage_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                field TEXT NOT NULL,
+                value TEXT NOT NULL,
+                state TEXT NOT NULL,
+                UNIQUE(field, value, state)
             );
         """)
 
@@ -127,7 +134,8 @@ def import_snapshot(db, filename, payload):
         snapshot_id = cursor.lastrowid
         db.executemany("INSERT INTO readings VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                        ((snapshot_id, *row) for row in rows))
-    return {"id": snapshot_id, "duplicate": False}
+        triaged = apply_triage_rules(db, snapshot_id)
+    return {"id": snapshot_id, "duplicate": False, "triaged": triaged}
 
 
 def signal_type(name, hint):
@@ -136,6 +144,31 @@ def signal_type(name, hint):
             if re.search(pattern, text.replace("_", " "), re.IGNORECASE):
                 return {"type": category, "evidence": f"{field} · {text}"}
     return {"type": "Unknown", "evidence": hint or ""}
+
+
+def apply_triage_rules(db, snapshot_id=None):
+    rules = db.execute("SELECT field, value, state FROM triage_rules ORDER BY id").fetchall()
+    if not rules:
+        return 0
+    candidates = db.execute("""
+        SELECT r.name_key, r.radio, MIN(r.name) AS name, MAX(r.hint) AS hint
+        FROM readings r
+        LEFT JOIN signal_labels l ON r.name_key = l.name_key AND r.radio = l.radio
+        WHERE r.name_key <> '' AND l.name_key IS NULL
+          AND (? IS NULL OR r.snapshot_id = ?)
+        GROUP BY r.name_key, r.radio
+    """, (snapshot_id, snapshot_id))
+    chosen = []
+    for candidate in candidates:
+        category = signal_type(candidate["name"], candidate["hint"])["type"]
+        for rule in rules:
+            matched = (rule["value"] in candidate["name_key"] if rule["field"] == "name"
+                       else rule["value"] == category)
+            if matched:
+                chosen.append((candidate["name_key"], candidate["radio"], rule["state"]))
+                break
+    result = db.executemany("INSERT OR IGNORE INTO signal_labels(name_key, radio, state) VALUES (?, ?, ?)", chosen)
+    return result.rowcount
 
 
 def matching_signals(db, params):
@@ -226,6 +259,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif url.path == "/api/inventory":
                 self.send_json(200, inventory(db, parse_qs(url.query)))
                 return
+            elif url.path == "/api/triage-rules":
+                rules = [dict(row) for row in db.execute("SELECT id, field, value, state FROM triage_rules ORDER BY id")]
+                self.send_json(200, {"rules": rules, "types": [name for name, _ in TYPE_PATTERNS] + ["Unknown"]})
+                return
             elif url.path == "/api/names":
                 query = parse_qs(url.query).get("q", [""])[0].casefold()[:150]
                 rows = db.execute("""
@@ -257,6 +294,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path in {"/api/triage-rules", "/api/triage-rules/apply"}:
+            self.update_triage_rules(path)
+            return
         if path == "/api/signal-bulk":
             self.save_bulk_state()
             return
@@ -284,6 +324,44 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": str(error)})
             return
         self.send_json(200 if result["duplicate"] else 201, result)
+
+    def update_triage_rules(self, path):
+        if self.headers.get_content_type() != "application/json":
+            self.send_json(415, {"error": "Send a JSON rule request."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 4096:
+                raise ValueError
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ValueError
+            if path.endswith("/apply"):
+                with closing(connect()) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    count = apply_triage_rules(db)
+                self.send_json(200, {"updated": count})
+                return
+            if "remove" in payload:
+                rule_id = int(payload["remove"])
+                with closing(connect()) as db, db:
+                    db.execute("DELETE FROM triage_rules WHERE id = ?", (rule_id,))
+                self.send_json(200, {"removed": rule_id})
+                return
+            field, state = payload["field"], payload["state"]
+            value = payload["value"].strip()
+            if field not in {"name", "type"} or state not in {"known", "ignored"} or not 1 <= len(value) <= 120:
+                raise ValueError
+            if field == "type" and value not in {name for name, _ in TYPE_PATTERNS} | {"Unknown"}:
+                raise ValueError
+            if field == "name":
+                value = value.casefold()
+            with closing(connect()) as db, db:
+                cursor = db.execute("INSERT OR IGNORE INTO triage_rules(field, value, state) VALUES (?, ?, ?)",
+                                    (field, value, state))
+            self.send_json(201 if cursor.rowcount else 200, {"created": bool(cursor.rowcount)})
+        except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
+            self.send_json(400, {"error": "Choose a name or device type and a valid action."})
 
     def save_signal_label(self):
         if self.headers.get_content_type() != "application/json":

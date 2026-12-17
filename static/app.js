@@ -332,7 +332,7 @@ byId("files").addEventListener("change", async (event) => {
   if (!files.length) return;
   input.disabled = true;
   byId("import-status").textContent = "Importing…";
-  let imported = 0, duplicates = 0, latest;
+  let imported = 0, duplicates = 0, triaged = 0, latest;
   const errors = [];
   for (const file of files) {
     try {
@@ -341,13 +341,13 @@ byId("files").addEventListener("change", async (event) => {
         headers: { "Content-Type": "text/csv", "X-Filename": file.name.replace(/[^ -~]/g, "_") }
       });
       if (result.duplicate) duplicates++;
-      else { imported++; latest = result.id; }
+      else { imported++; latest = result.id; triaged += result.triaged || 0; }
     } catch (error) { errors.push(file.name + " — " + error.message); }
   }
   input.value = "";
   input.disabled = false;
   byId("import-status").textContent = [
-    `${imported} imported`, `${duplicates} duplicates`, ...errors
+    `${imported} imported`, `${duplicates} duplicates`, `${triaged} signals handled by rules`, ...errors
   ].join(" · ");
   refresh(latest).catch(report);
 });
@@ -414,5 +414,88 @@ byId("signal-edit").addEventListener("submit", async (event) => {
   }
 });
 window.addEventListener("resize", draw);
+
+function postRule(path, payload) {
+  return request(path, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+  });
+}
+
+async function loadRules() {
+  const data = await request("/api/triage-rules");
+  const type = byId("rule-type");
+  const selectedType = type.value;
+  type.replaceChildren();
+  for (const category of data.types) make("option", category, type).value = category;
+  if (data.types.includes(selectedType)) type.value = selectedType;
+  else if (data.types.includes("Printer")) type.value = "Printer";
+  const list = byId("rule-list");
+  list.replaceChildren();
+  byId("rules-apply").disabled = !data.rules.length;
+  for (const rule of data.rules) {
+    const row = make("div", undefined, list);
+    row.className = "rule-entry";
+    const match = rule.field === "type" ? rule.value : `Name contains “${rule.value}”`;
+    make("span", `${match} → ${rule.state === "ignored" ? "Ignore" : "Mark Known"}`, row);
+    const remove = make("button", "Remove", row);
+    remove.className = "name-link";
+    remove.type = "button";
+    remove.addEventListener("click", async () => {
+      remove.disabled = true;
+      try {
+        await postRule("/api/triage-rules", { remove: rule.id });
+        await loadRules();
+        byId("rule-status").textContent = "Rule removed. Previous labels remain in the inventory.";
+      } catch (error) {
+        byId("rule-status").textContent = error.message;
+        remove.disabled = false;
+      }
+    });
+  }
+}
+
+byId("rule-field").addEventListener("change", () => {
+  const matchName = byId("rule-field").value === "name";
+  byId("rule-name-field").hidden = !matchName;
+  byId("rule-type-field").hidden = matchName;
+});
+
+byId("rule-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const field = byId("rule-field").value;
+  const value = byId(field === "name" ? "rule-name" : "rule-type").value.trim();
+  if (!value) {
+    byId("rule-status").textContent = "Enter text to match or choose a device type.";
+    return;
+  }
+  if (event.submitter) event.submitter.disabled = true;
+  try {
+    const result = await postRule("/api/triage-rules", { field, value, state: byId("rule-action").value });
+    if (field === "name" && result.created) byId("rule-name").value = "";
+    await loadRules();
+    byId("rule-status").textContent = result.created ? "Rule saved for future imports." : "That rule already exists.";
+  } catch (error) {
+    byId("rule-status").textContent = error.message;
+  } finally {
+    if (event.submitter) event.submitter.disabled = false;
+  }
+});
+
+byId("rules-apply").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await postRule("/api/triage-rules/apply", {});
+    resetInventory();
+    await loadNames();
+    byId("rule-status").textContent = `${number(result.updated)} existing signals labeled.`;
+  } catch (error) {
+    byId("rule-status").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 renderReadings();
 refresh().catch(report);
+loadRules().catch((error) => { byId("rule-status").textContent = error.message; });
