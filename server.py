@@ -488,6 +488,7 @@ def inventory(db, params):
 
 def reception_map(db, params):
     snapshot = params.get("snapshot", [""])[0]
+    archive = params.get("scope", [""])[0] == "archive"
     radio = params.get("radio", [""])[0]
     name = params.get("name", [""])[0].casefold()
     address = normalize_address(params.get("address", [""])[0])
@@ -499,6 +500,8 @@ def reception_map(db, params):
         where, values = "r.address = ? AND r.radio = ?", [address, radio]
     elif radio in RADIOS and name and len(name) <= 4096:
         where, values = "r.name_key = ? AND r.radio = ?", [name, radio]
+    elif archive:
+        where, values = "1 = 1", []
     else:
         raise ValueError("Select a snapshot, name, or address.")
     register_phone_rule_matcher(db)
@@ -507,16 +510,18 @@ def reception_map(db, params):
     if params.get("muted", [""])[0] != "1":
         where += """ AND phone_state(r.radio, r.name, r.name_key, r.name_exported,
                                     r.address, r.company_ids, r.service_ids) <> 'ignored'"""
+    order = ("ROW_NUMBER() OVER (PARTITION BY p.snapshot_id ORDER BY p.time_ms DESC, p.rowid DESC), "
+             if archive else "")
     rows = db.execute(f"""
         SELECT p.snapshot_id, p.time_ms, p.latitude, p.longitude, p.accuracy, p.rssi, p.event,
                r.radio, r.name, r.address
         FROM reception_points p JOIN readings r
              ON r.snapshot_id = p.snapshot_id AND r.reading_index = p.reading_index
         WHERE {where}
-        ORDER BY p.time_ms DESC, p.rowid DESC
+        ORDER BY {order}p.time_ms DESC, p.rowid DESC
         LIMIT ?
     """, (*values, MAP_POINT_LIMIT + 1)).fetchall()
-    return {"points": [dict(row) for row in reversed(rows[:MAP_POINT_LIMIT])],
+    return {"points": sorted((dict(row) for row in rows[:MAP_POINT_LIMIT]), key=lambda row: row["time_ms"]),
             "limited": len(rows) > MAP_POINT_LIMIT}
 
 

@@ -5,6 +5,7 @@ const radioName = { WIFI: "Wi-Fi", BLE: "Bluetooth LE", CLASSIC: "Classic" };
 const colors = { wifi: "#78aaff", ble: "#79d9c8", classic: "#f0ba90" };
 const snapshotReception = createReceptionMap(byId("snapshot-reception"), false);
 const signalReception = createReceptionMap(byId("signal-reception"), true);
+const archiveReception = createReceptionMap(byId("map"), false, false);
 let snapshots = [];
 let readings = [];
 let selected = null;
@@ -181,12 +182,31 @@ function renderReadings() {
     [row.name || "Unnamed or redacted", [row.address, row.type, row.hint,
       { ignored: "Muted", saved: "Watched" }[row.phone_state]].filter(Boolean).join(" · ")],
     radioName[row.radio], row.rssi === null ? "—" : row.rssi + " dBm",
-    row.age + " s", number(row.samples), readingDetailsButton(row)
+    row.age + " s", number(row.samples), snapshotRowActions(row)
   ]), "No matching readings.");
 }
 
-function readingDetailsButton(row) {
-  const button = make("button", "Details");
+function snapshotRowActions(row) {
+  const actions = make("div");
+  actions.className = "snapshot-row-actions";
+  const scope = row.name ? "name" : "address";
+  const value = row.name || row.address;
+  if (value) {
+    const existing = row.rule_actions?.[scope];
+    for (const mute of [false, true]) {
+      const label = mute ? "Mute" : "Watch";
+      const button = make("button", label, actions);
+      button.type = "button";
+      button.className = "name-link";
+      button.title = `${label} exact ${scope}`;
+      button.setAttribute("aria-label", `${label} exact ${scope} ${value}`);
+      button.disabled = existing?.action === (mute ? "mute" : "watch");
+      const field = scope === "name" ? "NAME" : row.radio === "WIFI" ? "WIFI_ADDRESS" : "BLUETOOTH_ADDRESS";
+      button.addEventListener("click", () => savePhoneExport({ radio: row.radio, field, value, label: value, mute },
+        byId("reading-rule-status"), button));
+    }
+  }
+  const button = make("button", "Details", actions);
   button.type = "button";
   button.className = "name-link drill-button";
   button.setAttribute("aria-label", "Details for " + (row.name || row.address || "unnamed signal"));
@@ -194,7 +214,7 @@ function readingDetailsButton(row) {
     byId("reading-detail-status").textContent = "";
     showReading(row, true);
   });
-  return button;
+  return actions;
 }
 
 function renderSnapshots() {
@@ -380,6 +400,7 @@ function report(error) { byId("import-status").textContent = error.message; }
 
 async function refresh(preferred) {
   snapshots = await request("/api/snapshots");
+  archiveReception.load({ scope: "archive" });
   for (const [id, value] of [
     ["snapshot-count", snapshots.length],
     ["row-count", snapshots.reduce((sum, item) => sum + item.total, 0)],
@@ -690,6 +711,7 @@ function showReading(row, open = false) {
 }
 
 async function refreshRuleState() {
+  archiveReception.load();
   const snapshotId = selected;
   if (snapshotId !== null) {
     const rows = await request("/api/snapshots/" + snapshotId);
@@ -787,6 +809,22 @@ byId("phone-rules-file").addEventListener("change", async (event) => {
   }
 });
 
+function showDashboardPage() {
+  const mapPage = location.hash === "#map";
+  document.body.classList.toggle("map-view", mapPage);
+  byId("map").hidden = !mapPage;
+  if (mapPage) {
+    window.scrollTo(0, 0);
+    archiveReception.resize();
+  } else {
+    snapshotReception.resize();
+    signalReception.resize();
+    draw();
+  }
+}
+
+window.addEventListener("hashchange", showDashboardPage);
+showDashboardPage();
 renderReadings();
 refresh().catch(report);
 loadRules().catch((error) => { byId("rule-status").textContent = error.message; });

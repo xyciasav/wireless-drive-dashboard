@@ -32,9 +32,9 @@ The `wireless-data` Docker volume stores the SQLite database. Keep it when repla
 
 On Android, enable **Record sighting locations** before starting Drive mode. At export, turn on **Include sighting locations**. Include names to compare a named signal across exports, or include MAC addresses to use **Map address** from a snapshot row. CSVs without locations still import normally.
 
-The map shows where the phone was when it heard a signal. Blue dots are sampled sightings and orange dots mark receptions that triggered beeps. Click a point for time, RSSI, and the reported GPS accuracy circle. The signal view describes the spread of the plotted phone locations. A signal heard across separate areas could have moved, could have a longer reception range, or could share a name or address with another radio. Points are sampled and capped, and the dashboard plots at most 1,200 per selection.
+The **Map** page loads points from all uploads automatically. The map shows where the phone was when it heard a signal. Blue dots are sampled sightings and orange dots mark receptions that triggered beeps. Click a point for time, RSSI, and the reported GPS accuracy circle. The signal view describes the spread of the plotted phone locations. A signal heard across separate areas could have moved, could have a longer reception range, or could share a name or address with another radio. Points are sampled and capped, and the dashboard plots at most 1,200 per selection.
 
-Coordinates stay in your dashboard database. Enable **Load OpenStreetMap tiles** to show streets. That sends tile requests for the visible area to OpenStreetMap. Points can be viewed without the basemap.
+Coordinates stay in your dashboard database. Enable **Load OpenStreetMap tiles** to show streets and remember that choice in this browser. That sends tile requests for the visible area to OpenStreetMap. Points can be viewed without the basemap.
 
 ### Import rules
 
@@ -54,7 +54,7 @@ Phone mutes hide matching rows in snapshot details. Use **Show phone-muted readi
 
 ### Send rules back to Android
 
-Open a snapshot row’s **Details** to use exact name and address rules. The dialog shows any matching exact rules already imported from Android or queued on the dashboard. Duplicate actions for the same radio and matcher reuse the existing rule. You can also open a name in **Compare uploads** to add a name rule.
+Use **Watch** or **Mute** directly on a snapshot row. The buttons match the exact broadcast name when present and fall back to the exact address. Open **Details** to choose either scope explicitly and see rules already imported from Android or queued on the dashboard. Duplicate actions for the same radio and matcher reuse the existing rule.
 
 Go to **Rules to send to your phone → Download phone rules**. Move the JSON file to the phone and choose **Watch rules → Import dashboard rules**. Import replaces the action for an identical matcher and keeps other phone rules. Removing a rule from the dashboard download list leaves any copies you previously imported on the phone.
 

@@ -14,7 +14,7 @@
   <header>
     <div class="shell masthead">
       <span class="mark" aria-hidden="true">◉</span><span>Wireless Awareness</span>
-      <nav aria-label="Dashboard sections"><a href="#workspace">Snapshots</a><a href="#rule-center">Rules</a><a href="#inventory">Compare uploads</a></nav>
+      <nav aria-label="Dashboard sections"><a href="#workspace">Snapshots</a><a href="#map">Map</a><a href="#rule-center">Rules</a><a href="#inventory">Compare uploads</a></nav>
     </div>
   </header>
   <main class="shell">
@@ -83,6 +83,18 @@
 
       </section>
     </div>
+    <section class="panel archive-map-panel" id="map" aria-labelledby="archive-map-title" hidden>
+      <div class="section-head"><h2 id="archive-map-title">Drive map</h2></div>
+      <p class="note">Phone reception locations from all uploaded snapshots. Blue marks sightings and orange marks watch beeps.</p>
+      <div class="filters">
+        <label>Show <select data-kind><option value="all">Sightings and beeps</option><option value="beeps">Watch beeps</option></select></label>
+        <label><input type="checkbox" data-basemap> Load OpenStreetMap tiles</label>
+        <label><input type="checkbox" data-muted> Show muted readings</label>
+      </div>
+      <p class="note">The basemap requests tiles for the displayed area from OpenStreetMap.</p>
+      <p class="note" data-summary role="status"></p>
+      <div class="reception-map" data-map aria-label="Phone reception locations from all uploaded snapshots" hidden></div>
+    </section>
     <details class="panel secondary-section" id="rule-center">
       <summary>Rules and phone transfers</summary>
       <details class="rules">

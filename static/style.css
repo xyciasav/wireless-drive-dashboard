@@ -85,6 +85,12 @@ td:not(:first-child), th:not(:first-child) { white-space: nowrap; }
 }
 .check-label { grid-column: span 2; font-size: .86rem; }
 .drill-button { min-height: 38px; }
+.snapshot-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.snapshot-row-actions button { min-height: 38px; }
+.snapshot-row-actions button:disabled { opacity: .55; cursor: default; }
+.archive-map-panel .filters { margin-top: 10px; }
+.archive-map-panel .reception-map { min-height: 340px; height: min(65vh, 640px); }
+body.map-view main > :not(#map) { display: none; }
 #reading-detail {
   width: min(550px, calc(100% - 24px)); max-height: calc(100% - 24px);
   color: #edf1f8; background: #191f2a; border: 1px solid #46566d;
