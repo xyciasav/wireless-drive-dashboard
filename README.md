@@ -40,6 +40,8 @@ Choose **Name matches regex** to save a case-insensitive [RE2 pattern](https://g
 2. Choose **Import phone rules** on the dashboard and select the JSON. Import again after changing the phone rules to replace the dashboard's copy. Dashboard-created rules and saved labels are kept.
 3. Include names in CSVs for name rules. Enable **Include MAC addresses and BLE IDs** when saving a snapshot if you want address or BLE identifier rules to match. Existing CSVs can match only fields they contain.
 
+Phone rules can include name regex and **Mute unnamed BLE signals**. The unnamed BLE rule only applies when the CSV provided a broadcast-name column and the row's name was empty. Older imports without stored name presence cannot distinguish unnamed devices from redacted names.
+
 Phone mutes hide matching rows in snapshot details. Use **Show phone-muted readings** to show them again. In the name inventory, a group is ignored by phone rules when all of its archived readings match a mute. Otherwise, a watch match appears under **Saved** unless it has a dashboard label or status. Archive totals and charts still count the imported readings.
 
 The importer recognizes the app's timestamped filenames and uses the upload time for other filenames. It skips byte-identical files already in the archive. Snapshots can overlap and can reuse broadcast names. The CSV carries one latest RSSI and a sample count per observation, so the graphs describe saved observations and comparisons across exports.

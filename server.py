@@ -18,7 +18,7 @@ DATA = Path(os.environ.get("DASHBOARD_DATA", ROOT / "data"))
 MAX_BYTES = 4 * 1024 * 1024
 RADIOS = {"BLE", "WIFI", "CLASSIC"}
 SIGNAL_STATES = {"review", "saved", "known", "ignored"}
-PHONE_FIELDS = {"NAME", "WIFI_ADDRESS", "BLUETOOTH_ADDRESS", "BLE_COMPANY", "BLE_SERVICE"}
+PHONE_FIELDS = {"NAME", "NAME_REGEX", "UNNAMED_BLE", "WIFI_ADDRESS", "BLUETOOTH_ADDRESS", "BLE_COMPANY", "BLE_SERVICE"}
 TYPE_PATTERNS = (
     ("Camera", r"camera|dashcam|\bviofo\b|\bblackvue\b|\bthinkware\b|\bgopro\b"),
     ("Vehicle equipment", r"infotainment|car audio|carplay|hotspot.*chevrolet|chevrolet.*hotspot|diagnostic adapter|\bvolkswagen ble service\b|^my[ -]+vw\b|^(?:my)?chevrolet[ -]?[a-f0-9]+$|^direct-[a-z0-9]+-car[ -]"),
@@ -93,6 +93,8 @@ def initialize():
             for column in ("address", "company_ids", "service_ids"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE readings ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            if "name_exported" not in columns:
+                db.execute("ALTER TABLE readings ADD COLUMN name_exported INTEGER NOT NULL DEFAULT 0")
 
 
 def normalize_address(value):
@@ -116,9 +118,17 @@ def import_phone_rules(db, document):
         if (not isinstance(rule, dict) or rule.get("field") not in PHONE_FIELDS
                 or rule.get("radio") not in RADIOS | {""}
                 or not isinstance(rule.get("label"), str) or not isinstance(rule.get("value"), str)
-                or not rule["value"].strip() or type(rule.get("exact")) is not bool
+                or (rule["field"] != "UNNAMED_BLE" and not rule["value"].strip())
+                or type(rule.get("exact")) is not bool
                 or type(rule.get("mute")) is not bool):
             raise ValueError("The rules file contains an invalid rule.")
+        if rule["field"] == "NAME_REGEX":
+            try:
+                if len(rule["value"]) > 120:
+                    raise ValueError("Phone regex rules must be at most 120 characters.")
+                compile_name_pattern(rule["value"])
+            except re2.error:
+                raise ValueError("The rules file contains an invalid phone regex.") from None
         rules.append({key: rule[key] for key in ("label", "value", "field", "radio", "exact", "mute")})
     with db:
         db.execute("INSERT OR REPLACE INTO phone_rules(id, rules) VALUES (1, ?)", (json.dumps(rules),))
@@ -128,17 +138,23 @@ def import_phone_rules(db, document):
 def register_phone_rule_matcher(db):
     rules = sorted(read_phone_rules(db), key=lambda rule: not rule["mute"])
     for rule in rules:
+        if rule["field"] == "NAME_REGEX":
+            rule["pattern"] = compile_name_pattern(rule["value"])
         rule["value"] = (normalize_address(rule["value"]) if rule["field"].endswith("_ADDRESS")
                          else rule["value"].casefold())
 
     @lru_cache(maxsize=8192)
-    def match(radio, name, address, company_ids, service_ids):
+    def match(radio, name, name_key, name_exported, address, company_ids, service_ids):
         for rule in rules:
             if rule["radio"] and rule["radio"] != radio:
                 continue
             field, value = rule["field"], rule["value"]
             if field == "NAME":
-                matched = value == name if rule["exact"] else value in name
+                matched = value == name_key if rule["exact"] else value in name_key
+            elif field == "NAME_REGEX":
+                matched = bool(name) and rule["pattern"].search(name) is not None
+            elif field == "UNNAMED_BLE":
+                matched = radio == "BLE" and name_exported and not name
             elif field in {"WIFI_ADDRESS", "BLUETOOTH_ADDRESS"}:
                 matched = bool(address) and address == value and (radio == "WIFI") == (field == "WIFI_ADDRESS")
             else:
@@ -148,7 +164,7 @@ def register_phone_rule_matcher(db):
                 return "ignored" if rule["mute"] else "saved"
         return ""
 
-    db.create_function("phone_state", 5, match, deterministic=True)
+    db.create_function("phone_state", 7, match, deterministic=True)
 
 
 def load_csv(payload):
@@ -175,7 +191,8 @@ def load_csv(payload):
         address = normalize_address(row.get("radio_address") or "")
         company_ids = (row.get("ble_company_ids") or "").strip().casefold()
         service_ids = (row.get("ble_service_ids") or "").strip().casefold()
-        rows.append((radio, rssi, age, samples, name, name.casefold(), hint, address, company_ids, service_ids))
+        rows.append((radio, rssi, age, samples, name, name.casefold(), hint, address, company_ids, service_ids,
+                     int(row.get("broadcast_name") is not None)))
     if not rows:
         raise ValueError("The CSV contains no readings.")
     return rows
@@ -205,8 +222,9 @@ def import_snapshot(db, filename, payload):
             return {"id": existing["id"], "duplicate": True}
         snapshot_id = cursor.lastrowid
         db.executemany("""INSERT INTO readings
-                       (snapshot_id, radio, rssi, age, samples, name, name_key, hint, address, company_ids, service_ids)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (snapshot_id, radio, rssi, age, samples, name, name_key, hint, address, company_ids, service_ids,
+                        name_exported)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        ((snapshot_id, *row) for row in rows))
         triaged = apply_triage_rules(db, snapshot_id)
     return {"id": snapshot_id, "duplicate": False, "triaged": triaged}
@@ -274,10 +292,12 @@ def matching_signals(db, params):
                MAX(s.captured_at) AS latest_snapshot, MAX(s.id = ?) AS in_focus,
                COALESCE(l.alias, '') AS alias,
                CASE
-                   WHEN MIN(phone_state(r.radio, r.name_key, r.address, r.company_ids, r.service_ids) = 'ignored')
+                   WHEN MIN(phone_state(r.radio, r.name, r.name_key, r.name_exported,
+                                        r.address, r.company_ids, r.service_ids) = 'ignored')
                        THEN 'ignored'
                    WHEN l.state IS NOT NULL THEN l.state
-                   WHEN MAX(phone_state(r.radio, r.name_key, r.address, r.company_ids, r.service_ids) = 'saved')
+                   WHEN MAX(phone_state(r.radio, r.name, r.name_key, r.name_exported,
+                                        r.address, r.company_ids, r.service_ids) = 'saved')
                        THEN 'saved'
                    ELSE 'review'
                END AS state
@@ -351,7 +371,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 register_phone_rule_matcher(db)
                 rows = db.execute("""
                     SELECT radio, rssi, age, samples, name, hint,
-                           phone_state(radio, name_key, address, company_ids, service_ids) AS phone_state
+                           phone_state(radio, name, name_key, name_exported,
+                                       address, company_ids, service_ids) AS phone_state
                     FROM readings WHERE snapshot_id = ?
                     ORDER BY rssi IS NULL, rssi DESC
                 """, (int(url.path.rsplit("/", 1)[1]),))

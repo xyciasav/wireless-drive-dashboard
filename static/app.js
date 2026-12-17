@@ -510,10 +510,12 @@ async function loadPhoneRules() {
   list.replaceChildren();
   for (const rule of rules) {
     const field = {
-      NAME: rule.exact ? "Exact name" : "Name contains", WIFI_ADDRESS: "Wi-Fi address",
+      NAME: rule.exact ? "Exact name" : "Name contains", NAME_REGEX: "Name matches regex",
+      UNNAMED_BLE: "No BLE broadcast name", WIFI_ADDRESS: "Wi-Fi address",
       BLUETOOTH_ADDRESS: "Bluetooth address", BLE_COMPANY: "BLE company ID", BLE_SERVICE: "BLE service UUID"
     }[rule.field];
-    make("p", `${rule.mute ? "Mute" : "Watch"} · ${rule.label} · ${radioName[rule.radio] || "Any radio"} · ${field} · ${rule.value}`, list);
+    make("p", [rule.mute ? "Mute" : "Watch", rule.label, radioName[rule.radio] || "Any radio",
+      field, rule.value].filter(Boolean).join(" · "), list);
   }
 }
 
