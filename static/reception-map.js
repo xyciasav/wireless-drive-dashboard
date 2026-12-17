@@ -5,6 +5,7 @@ function createReceptionMap(root, describeSpread, showOnLoad = true) {
   const showMuted = root.querySelector("[data-muted]");
   const summary = root.querySelector("[data-summary]");
   const labels = { FIRST_MATCH: "Watch match", RETURNED: "Signal returned", STRONGER: "Signal stronger" };
+  const sources = { GPS: "Satellite GPS", FUSED: "Android fused location", NETWORK: "Network location", PASSIVE: "Shared Android location" };
   let map;
   let tiles;
   let markers;
@@ -33,7 +34,7 @@ function createReceptionMap(root, describeSpread, showOnLoad = true) {
       [point.name || "Unnamed or redacted", point.radio, point.address].filter(Boolean).join(" · "),
       new Date(point.time_ms).toLocaleString(),
       `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`,
-      [point.rssi === null ? "" : `${point.rssi} dBm`, `Phone GPS accuracy ±${point.accuracy} m`]
+      [point.rssi === null ? "" : `${point.rssi} dBm`, sources[point.source], `Phone location accuracy ±${point.accuracy} m`]
         .filter(Boolean).join(" · ")
     ]) {
       const line = document.createElement("p");
@@ -82,8 +83,8 @@ function createReceptionMap(root, describeSpread, showOnLoad = true) {
     }
     if (!points.length) {
       resize();
-      summary.textContent = kind.value === "beeps" ? "No beeps with GPS in this selection." :
-        "No GPS points in this selection. Record and include sighting locations in an Android export.";
+      summary.textContent = kind.value === "beeps" ? "No beeps with a location in this selection." :
+        "No location points in this selection. Record and include sighting locations in an Android export.";
       return;
     }
     for (const point of points) {

@@ -30,9 +30,9 @@ The `wireless-data` Docker volume stores the SQLite database. Keep it when repla
 
 ### Reception map
 
-On Android, enable **Record sighting locations** before starting Drive mode. At export, turn on **Include sighting locations**. Include names to compare a named signal across exports, or include MAC addresses to use **Map address** from a snapshot row. CSVs without locations still import normally.
+On Android, enable **Record sighting locations** before starting Drive mode. At export, turn on **Include location points**. Include names to compare a named signal across exports, or include MAC addresses to use **Map this address** from a snapshot row. CSVs without locations still import normally.
 
-The **Map** page loads points from all uploads automatically. The map shows where the phone was when it heard a signal. Blue dots are sampled sightings and orange dots mark receptions that triggered beeps. Click a point for time, RSSI, and the reported GPS accuracy circle. The signal view describes the spread of the plotted phone locations. A signal heard across separate areas could have moved, could have a longer reception range, or could share a name or address with another radio. Points are sampled and capped, and the dashboard plots at most 1,200 per selection.
+The **Map** page loads points from all uploads automatically. The map shows where the phone was when it heard a signal. Blue dots are sampled sightings and orange dots mark receptions that triggered beeps. Click a point for time, RSSI, the Android location source when recorded, and the reported accuracy circle. The signal view describes the spread of the plotted phone locations. A signal heard across separate areas could have moved, could have a longer reception range, or could share a name or address with another radio. Points are sampled and capped, and the dashboard plots at most 1,200 per selection.
 
 Coordinates stay in your dashboard database. Enable **Load OpenStreetMap tiles** to show streets and remember that choice in this browser. That sends tile requests for the visible area to OpenStreetMap. Points can be viewed without the basemap.
 

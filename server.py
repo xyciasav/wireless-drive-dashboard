@@ -43,6 +43,7 @@ ASSETS = {
     "/leaflet.css": ("leaflet/leaflet.css", "text/css; charset=utf-8"),
 }
 RECEPTION_EVENTS = {"FIRST_MATCH", "RETURNED", "STRONGER"}
+LOCATION_SOURCES = {"GPS", "FUSED", "NETWORK", "PASSIVE"}
 MAP_POINT_LIMIT = 1_200
 CLASSIFICATION_FIELDS = {"rule", "category", "subcategory", "manufacturer", "equipment", "confidence", "source"}
 
@@ -128,6 +129,9 @@ def initialize():
             if "reading_index" not in columns:
                 db.execute("ALTER TABLE readings ADD COLUMN reading_index INTEGER NOT NULL DEFAULT 0")
             db.execute("CREATE INDEX IF NOT EXISTS readings_snapshot_index ON readings(snapshot_id, reading_index)")
+            location_columns = {row["name"] for row in db.execute("PRAGMA table_info(reception_points)")}
+            if "source" not in location_columns:
+                db.execute("ALTER TABLE reception_points ADD COLUMN source TEXT")
 
 
 def normalize_address(value):
@@ -284,18 +288,24 @@ def parse_reception_points(raw):
     points = json.loads(raw)
     if not isinstance(points, list) or len(points) > 20:
         raise ValueError
+    parsed = []
     for point in points:
-        if not isinstance(point, list) or len(point) != 6:
+        if not isinstance(point, list) or len(point) not in {6, 7}:
             raise ValueError
-        time_ms, lat, lon, accuracy, rssi, event = point
+        time_ms, lat, lon, accuracy, rssi, event = point[:6]
+        source = point[6] if len(point) == 7 else None
+        if source is not None and (not isinstance(source, str) or source not in LOCATION_SOURCES):
+            raise ValueError
+        max_accuracy = 100 if source in {None, "GPS"} else 250
         if (type(time_ms) is not int or not 0 < time_ms < 10**13
                 or type(lat) not in {int, float} or not -90 <= lat <= 90
                 or type(lon) not in {int, float} or not -180 <= lon <= 180
-                or type(accuracy) is not int or not 0 <= accuracy <= 100
+                or type(accuracy) is not int or not 0 <= accuracy <= max_accuracy
                 or (rssi is not None and (type(rssi) is not int or not -200 <= rssi <= 200))
                 or (event is not None and (not isinstance(event, str) or event not in RECEPTION_EVENTS))):
             raise ValueError
-    return points
+        parsed.append((time_ms, lat, lon, accuracy, rssi, event, source))
+    return parsed
 
 
 def parse_classification(raw):
@@ -371,8 +381,8 @@ def import_snapshot(db, filename, payload):
                         name_exported, reading_index, classification)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        ((snapshot_id, *row) for row in rows))
-        db.executemany("""INSERT INTO reception_points(snapshot_id, reading_index, time_ms, latitude, longitude, accuracy, rssi, event)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        db.executemany("""INSERT INTO reception_points(snapshot_id, reading_index, time_ms, latitude, longitude, accuracy, rssi, event, source)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        ((snapshot_id, *point) for point in locations))
         triaged = apply_triage_rules(db, snapshot_id)
     return {"id": snapshot_id, "duplicate": False, "triaged": triaged}
@@ -513,7 +523,7 @@ def reception_map(db, params):
     order = ("ROW_NUMBER() OVER (PARTITION BY p.snapshot_id ORDER BY p.time_ms DESC, p.rowid DESC), "
              if archive else "")
     rows = db.execute(f"""
-        SELECT p.snapshot_id, p.time_ms, p.latitude, p.longitude, p.accuracy, p.rssi, p.event,
+        SELECT p.snapshot_id, p.time_ms, p.latitude, p.longitude, p.accuracy, p.rssi, p.event, p.source,
                r.radio, r.name, r.address
         FROM reception_points p JOIN readings r
              ON r.snapshot_id = p.snapshot_id AND r.reading_index = p.reading_index
