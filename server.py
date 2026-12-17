@@ -87,6 +87,15 @@ def initialize():
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 rules TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS phone_rule_exports (
+                radio TEXT NOT NULL,
+                field TEXT NOT NULL,
+                value_key TEXT NOT NULL,
+                value TEXT NOT NULL,
+                label TEXT NOT NULL,
+                mute INTEGER NOT NULL,
+                PRIMARY KEY (radio, field, value_key)
+            );
         """)
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -108,6 +117,44 @@ def normalize_address(value):
 def read_phone_rules(db):
     row = db.execute("SELECT rules FROM phone_rules WHERE id = 1").fetchone()
     return json.loads(row["rules"]) if row else []
+
+
+def phone_export_document(db):
+    rules = [
+        dict(label=row["label"], radio=row["radio"], field=row["field"], value=row["value"],
+             exact=row["field"] == "NAME", mute=bool(row["mute"]))
+        for row in db.execute("SELECT * FROM phone_rule_exports ORDER BY label, radio, field, value_key")
+    ]
+    return {"format": "wireless-awareness-rules", "version": 1, "rules": rules}
+
+
+def save_phone_export_rule(db, payload):
+    radio, field = payload["radio"], payload["field"]
+    allowed = {"NAME", "WIFI_ADDRESS" if radio == "WIFI" else "BLUETOOTH_ADDRESS"}
+    if radio not in RADIOS or field not in allowed:
+        raise ValueError("Choose a signal from an uploaded snapshot.")
+    value = payload["value"].strip()
+    if field != "NAME":
+        value = normalize_address(value)
+    if not value or len(value) > 4096:
+        raise ValueError("The upload does not contain this name or address.")
+    key = (radio, field, value.casefold())
+    with db:
+        if payload.get("remove") is True:
+            db.execute("DELETE FROM phone_rule_exports WHERE radio = ? AND field = ? AND value_key = ?", key)
+            return
+        if type(payload.get("mute")) is not bool:
+            raise ValueError("Choose Watch or Mute.")
+        column = "name_key" if field == "NAME" else "address"
+        if not db.execute(f"SELECT 1 FROM readings WHERE radio = ? AND {column} = ?", (radio, key[2])).fetchone():
+            raise ValueError("The upload does not contain this name or address.")
+        label = payload.get("label", "").strip()[:80] or value[:80]
+        db.execute("""
+            INSERT INTO phone_rule_exports(radio, field, value_key, value, label, mute)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(radio, field, value_key) DO UPDATE SET
+                value = excluded.value, label = excluded.label, mute = excluded.mute
+        """, (*key, value, label, payload["mute"]))
 
 
 def import_phone_rules(db, document):
@@ -137,7 +184,12 @@ def import_phone_rules(db, document):
 
 
 def register_phone_rule_matcher(db):
-    rules = sorted(read_phone_rules(db), key=lambda rule: not rule["mute"])
+    def key(rule):
+        value = rule["value"] if rule["field"] == "NAME_REGEX" else rule["value"].casefold()
+        return rule["radio"], rule["field"], value, rule["exact"]
+
+    combined = {key(rule): rule for rule in read_phone_rules(db) + phone_export_document(db)["rules"]}
+    rules = sorted(combined.values(), key=lambda rule: not rule["mute"])
     for rule in rules:
         if rule["field"] == "NAME_REGEX":
             rule["pattern"] = compile_name_pattern(rule["value"])
@@ -371,7 +423,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif re.fullmatch(r"/api/snapshots/\d{1,15}", url.path):
                 register_phone_rule_matcher(db)
                 rows = db.execute("""
-                    SELECT radio, rssi, age, samples, name, hint,
+                    SELECT radio, rssi, age, samples, name, hint, address,
                            phone_state(radio, name, name_key, name_exported,
                                        address, company_ids, service_ids) AS phone_state
                     FROM readings WHERE snapshot_id = ?
@@ -386,6 +438,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             elif url.path == "/api/phone-rules":
                 self.send_json(200, read_phone_rules(db))
+                return
+            elif url.path == "/api/phone-export":
+                self.send_json(200, phone_export_document(db))
                 return
             elif url.path == "/api/names":
                 query = parse_qs(url.query).get("q", [""])[0].casefold()[:150]
@@ -420,6 +475,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/phone-rules":
             self.upload_phone_rules()
+            return
+        if path == "/api/phone-export":
+            self.update_phone_export()
             return
         if path in {"/api/triage-rules", "/api/triage-rules/apply"}:
             self.update_triage_rules(path)
@@ -470,6 +528,25 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": str(error)})
             return
         self.send_json(200, result)
+
+    def update_phone_export(self):
+        if self.headers.get_content_type() != "application/json":
+            self.send_json(415, {"error": "Send a JSON rule."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 32_768:
+                raise ValueError("Invalid phone rule.")
+            payload = json.loads(self.rfile.read(length))
+            with closing(connect()) as db:
+                save_phone_export_rule(db, payload)
+        except (KeyError, TypeError, AttributeError):
+            self.send_json(400, {"error": "Invalid phone rule."})
+            return
+        except ValueError as error:
+            self.send_json(400, {"error": str(error)})
+            return
+        self.send_json(200, {"saved": True})
 
     def update_triage_rules(self, path):
         if self.headers.get_content_type() != "application/json":

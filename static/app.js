@@ -19,6 +19,7 @@ let inventoryItems = [];
 let inventoryTotal = 0;
 let inventoryFilter = null;
 let bulkSaving = false;
+let phoneExport = null;
 
 async function request(path, options) {
   const response = await fetch(path, options);
@@ -51,7 +52,7 @@ function tableRows(id, rows, empty) {
   if (!rows.length) {
     const row = make("tr", undefined, target);
     const cell = make("td", empty, row);
-    cell.colSpan = id === "names" ? 7 : 5;
+    cell.colSpan = id === "names" ? 7 : 6;
   }
 }
 
@@ -134,10 +135,10 @@ function renderReadings() {
   byId("next").disabled = start + pageSize >= filtered.length;
   byId("reading-count").textContent = filtered.length ? `Rows ${number(start + 1)}–${number(Math.min(start + pageSize, filtered.length))} of ${number(filtered.length)} · RSSI in dBm` : "";
   tableRows("readings", filtered.slice(start, start + pageSize).map((row) => [
-    [row.name || "Unnamed or redacted", [row.type, row.hint,
+    [row.name || "Unnamed or redacted", [row.address, row.type, row.hint,
       { ignored: "Phone mute", saved: "Phone watch" }[row.phone_state]].filter(Boolean).join(" · ")],
     radioName[row.radio], row.rssi ?? "—",
-    row.age + " s", number(row.samples)
+    row.age + " s", number(row.samples), readingRuleActions(row)
   ]), "No matching readings.");
 }
 
@@ -519,6 +520,81 @@ async function loadPhoneRules() {
   }
 }
 
+function readingRuleActions(row) {
+  const actions = make("div");
+  const field = row.address ? (row.radio === "WIFI" ? "WIFI_ADDRESS" : "BLUETOOTH_ADDRESS") : "NAME";
+  const value = row.address || row.name;
+  if (!value) {
+    actions.textContent = "—";
+    return actions;
+  }
+  const scope = row.address ? "address" : "name";
+  for (const mute of [false, true]) {
+    const button = make("button", `${mute ? "Mute" : "Watch"} ${scope}`, actions);
+    button.type = "button";
+    button.className = "name-link";
+    button.addEventListener("click", () => savePhoneExport(
+      { radio: row.radio, field, value, label: row.name || value, mute }, byId("reading-rule-status"), button
+    ));
+  }
+  return actions;
+}
+
+async function savePhoneExport(rule, status, button) {
+  button.disabled = true;
+  try {
+    await postRule("/api/phone-export", rule);
+    status.textContent = rule.remove ? "Rule removed from future downloads." :
+      `${rule.mute ? "Mute" : "Watch"} saved. It will be included when you download your phone rules.`;
+    resetInventory();
+    await Promise.all([loadPhoneExport(), refresh(selected)]);
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function loadPhoneExport() {
+  phoneExport = await request("/api/phone-export");
+  const rules = phoneExport.rules;
+  byId("phone-export-summary").textContent = `Rules to send to your phone (${number(rules.length)})`;
+  byId("phone-export-download").disabled = !rules.length;
+  const list = byId("phone-export-list");
+  list.replaceChildren();
+  for (const rule of rules) {
+    const row = make("div", undefined, list);
+    row.className = "rule-entry";
+    make("span", `${rule.mute ? "Mute" : "Watch"} · ${radioName[rule.radio]} · ${rule.value}`, row);
+    const button = make("button", "Remove", row);
+    button.className = "name-link";
+    button.type = "button";
+    button.addEventListener("click", () => savePhoneExport({ ...rule, remove: true },
+      byId("phone-export-status"), button));
+  }
+}
+
+for (const mute of [false, true]) {
+  const button = byId(mute ? "mute-name-on-phone" : "watch-name-on-phone");
+  button.addEventListener("click", () => {
+    if (!activeSignal) return;
+    const { radio, name, alias } = activeSignal;
+    savePhoneExport({ radio, field: "NAME", value: name, label: alias || name, mute },
+      byId("signal-status"), button);
+  });
+}
+
+byId("phone-export-download").addEventListener("click", () => {
+  if (!phoneExport?.rules.length) return;
+  const file = new Blob([JSON.stringify(phoneExport, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(file);
+  const download = make("a");
+  download.href = url;
+  download.download = "wireless-dashboard-rules.json";
+  download.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+});
+
 byId("phone-rules-file").addEventListener("change", async (event) => {
   const input = event.currentTarget;
   const [file] = input.files;
@@ -545,3 +621,4 @@ renderReadings();
 refresh().catch(report);
 loadRules().catch((error) => { byId("rule-status").textContent = error.message; });
 loadPhoneRules().catch((error) => { byId("phone-rule-status").textContent = error.message; });
+loadPhoneExport().catch((error) => { byId("phone-export-status").textContent = error.message; });

@@ -42,7 +42,8 @@
         <label class="search">Filter this snapshot <input id="reading-search" type="search" placeholder="Name, radio, or equipment hint"></label>
         <label><input id="show-phone-muted" type="checkbox"> Show phone-muted readings</label>
         <p class="note" id="reading-count"></p>
-        <div class="table-wrap"><table><thead><tr><th>Broadcast</th><th>Radio</th><th>RSSI</th><th>Age</th><th>Samples</th></tr></thead><tbody id="readings"></tbody></table></div>
+        <p id="reading-rule-status" class="note" role="status"></p>
+        <div class="table-wrap"><table><thead><tr><th>Broadcast</th><th>Radio</th><th>RSSI</th><th>Age</th><th>Samples</th><th>Phone rule</th></tr></thead><tbody id="readings"></tbody></table></div>
         <div class="pager"><button id="previous" type="button">Previous</button><button id="next" type="button">Next</button></div>
       </section>
     </div>
@@ -66,6 +67,13 @@
         <p class="note">Import a fresh rules export to update the dashboard’s copy. Phone mutes apply to matching readings already in the archive and to future uploads.</p>
         <div id="phone-rule-list"></div>
         <p id="phone-rule-status" class="note" role="status"></p>
+      </details>
+      <details class="rules">
+        <summary id="phone-export-summary">Rules to send to your phone</summary>
+        <p class="note">Add watches or mutes from snapshot rows or a signal’s details. Download the rules and import the file under Watch rules on Android.</p>
+        <button id="phone-export-download" type="button" disabled>Download phone rules</button>
+        <div id="phone-export-list"></div>
+        <p id="phone-export-status" class="note" role="status"></p>
       </details>
       <details class="rules">
         <summary>Import rules</summary>
@@ -108,6 +116,10 @@
           </select></label>
           <button class="button" type="submit">Save changes</button>
         </form>
+        <div class="pager">
+          <button id="watch-name-on-phone" type="button">Watch this name on phone</button>
+          <button id="mute-name-on-phone" type="button">Mute this name on phone</button>
+        </div>
         <p class="note" id="signal-status" role="status"></p>
         <h2 class="presence-heading">Snapshot map</h2>
         <div id="presence-map" class="presence-map"></div>

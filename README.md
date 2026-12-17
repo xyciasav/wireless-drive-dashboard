@@ -44,6 +44,12 @@ Phone rules can include name regex and mutes for unnamed BLE and Wi-Fi signals. 
 
 Phone mutes hide matching rows in snapshot details. Use **Show phone-muted readings** to show them again. In the name inventory, a group is ignored by phone rules when all of its archived readings match a mute. Otherwise, a watch match appears under **Saved** unless it has a dashboard label or status. Archive totals and charts still count the imported readings.
 
+### Send rules back to Android
+
+Use **Watch address** or **Mute address** in a snapshot row that includes a MAC address. If the export only includes a name, the row offers name rules. You can also open a name in the inventory and choose **Watch this name on phone** or **Mute this name on phone**. The rule applies on the dashboard as soon as it is saved.
+
+Go to **Rules to send to your phone → Download phone rules**. Move the JSON file to the phone and choose **Watch rules → Import dashboard rules**. Import replaces the action for an identical matcher and keeps other phone rules. Removing a rule from the dashboard download list leaves any copies you previously imported on the phone.
+
 The importer recognizes the app's timestamped filenames and uses the upload time for other filenames. It skips byte-identical files already in the archive. Snapshots can overlap and can reuse broadcast names. The CSV carries one latest RSSI and a sample count per observation, so the graphs describe saved observations and comparisons across exports.
 
 For a local preview without Docker, run `python -m pip install -r requirements.txt` and `python server.py` in this directory, then open `http://127.0.0.1:8080`.
