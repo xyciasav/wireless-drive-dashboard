@@ -1,0 +1,21 @@
+tunnel: "<tunnel-uuid>"
+credentials-file: "/etc/cloudflared/<tunnel-uuid>.json"
+
+originRequest:
+  disableChunkedEncoding: true
+
+ingress:
+  - hostname: dashboard.example.com
+    service: http://192.168.1.20:8097
+    originRequest:
+      access:
+        required: true
+        teamName: "<Cloudflare Zero Trust team name>"
+        audTag:
+          - "<dashboard Access application AUD>"
+  - hostname: sightings.example.com
+    path: '^/api/team/v1/(enroll|rules|events)$'
+    service: http://192.168.1.20:8097
+    originRequest:
+      httpHostHeader: sightings.example.com
+  - service: http_status:404

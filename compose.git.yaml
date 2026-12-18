@@ -9,6 +9,7 @@ services:
       WIGLE_API_NAME: "${WIGLE_API_NAME:-}"
       WIGLE_API_TOKEN: "${WIGLE_API_TOKEN:-}"
       TEAM_ADMIN_TOKEN: "${TEAM_ADMIN_TOKEN:-}"
+      TEAM_PUBLIC_HOST: "${TEAM_PUBLIC_HOST:-}"
     volumes:
       - wireless-data:/data
     restart: unless-stopped

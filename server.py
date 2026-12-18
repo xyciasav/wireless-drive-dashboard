@@ -50,6 +50,11 @@ ASSETS = {
 }
 RECEPTION_EVENTS = {"FIRST_MATCH", "RETURNED", "STRONGER"}
 LOCATION_SOURCES = {"GPS", "FUSED", "NETWORK", "PASSIVE"}
+TEAM_PHONE_ROUTES = {
+    ("GET", "/api/team/v1/rules"),
+    ("POST", "/api/team/v1/enroll"),
+    ("POST", "/api/team/v1/events"),
+}
 MAP_POINT_LIMIT = 1_200
 CLASSIFICATION_FIELDS = {"rule", "category", "subcategory", "manufacturer", "equipment", "confidence", "source"}
 
@@ -638,8 +643,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def send_json(self, status, value):
         self.send_data(status, "application/json", json.dumps(value).encode())
 
+    def allows_public_team_request(self, path):
+        public_host = os.environ.get("TEAM_PUBLIC_HOST", "").strip().rstrip(".").casefold()
+        host = self.headers.get("Host", "").split(":", 1)[0].rstrip(".").casefold()
+        if public_host and host == public_host and (self.command, path) not in TEAM_PHONE_ROUTES:
+            self.send_json(404, {"error": "Page not found."})
+            return False
+        return True
+
     def do_GET(self):
         url = urlsplit(self.path)
+        if not self.allows_public_team_request(url.path):
+            return
         if url.path.startswith(("/api/team/v1/", "/api/team-admin/")):
             self.team_request(url.path, write=False)
             return
@@ -735,6 +750,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if not self.allows_public_team_request(path):
+            return
         if path.startswith(("/api/team/v1/", "/api/team-admin/")):
             self.team_request(path, write=True)
             return
