@@ -1,4 +1,4 @@
-function createReceptionMap(root, describeSpread, showOnLoad = true) {
+function createReceptionMap(root, describeSpread, showOnLoad = true, transport = null) {
   const canvas = root.querySelector("[data-map]");
   const kind = root.querySelector("[data-kind]");
   const basemap = root.querySelector("[data-basemap]");
@@ -12,6 +12,7 @@ function createReceptionMap(root, describeSpread, showOnLoad = true) {
   let accuracyCircle;
   let selection;
   let generation = 0;
+  let lastTeamSignature = "";
   try { basemap.checked = localStorage.getItem("wireless-basemap") === "on"; } catch {}
 
   function updateTiles() {
@@ -32,11 +33,12 @@ function createReceptionMap(root, describeSpread, showOnLoad = true) {
     for (const value of [
       labels[point.event] || "Sighting",
       [point.name || "Unnamed or redacted", point.radio, point.address].filter(Boolean).join(" · "),
+      point.reporter ? `Reported by ${point.reporter}` : "",
       new Date(point.time_ms).toLocaleString(),
       `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`,
       [point.rssi === null ? "" : `${point.rssi} dBm`, sources[point.source], `Phone location accuracy ±${point.accuracy} m`]
         .filter(Boolean).join(" · ")
-    ]) {
+    ].filter(Boolean)) {
       const line = document.createElement("p");
       line.textContent = value;
       content.append(line);
@@ -63,11 +65,17 @@ function createReceptionMap(root, describeSpread, showOnLoad = true) {
   }
 
   function draw(data) {
+    const isTeam = selection.scope === "team";
+    if (isTeam) {
+      const signature = JSON.stringify(data.points.map(point => point.id));
+      if (lastTeamSignature === signature) return;
+      lastTeamSignature = signature;
+    }
     if (markers) markers.clearLayers();
     if (accuracyCircle) accuracyCircle.remove();
     accuracyCircle = null;
     const points = data.points;
-    const isArchive = selection.scope === "archive";
+    const isArchive = selection.scope === "archive" || isTeam;
     canvas.hidden = !points.length && !isArchive;
     if (canvas.hidden) {
       if (tiles) tiles.remove();
@@ -83,7 +91,8 @@ function createReceptionMap(root, describeSpread, showOnLoad = true) {
     }
     if (!points.length) {
       resize();
-      summary.textContent = kind.value === "beeps" ? "No beeps with a location in this selection." :
+      summary.textContent = isTeam ? "Waiting for the first shared watch sighting." :
+        kind.value === "beeps" ? "No beeps with a location in this selection." :
         "No location points in this selection. Record and include sighting locations in an Android export.";
       return;
     }
@@ -102,6 +111,10 @@ function createReceptionMap(root, describeSpread, showOnLoad = true) {
     resize();
     const beeps = points.filter((point) => point.event).length;
     const sightings = points.length - beeps;
+    if (isTeam) {
+      summary.textContent = `${points.length} recent watch sightings${data.limited ? " · latest 1,000 shown" : ""}`;
+      return;
+    }
     summary.textContent = [
       `${sightings} ${sightings === 1 ? "sighting" : "sightings"} · ${beeps} watch ${beeps === 1 ? "beep" : "beeps"}.`,
       data.limited ? (selection.scope === "archive" ? "Showing up to 1,200 points sampled across uploads." :
@@ -123,17 +136,18 @@ function createReceptionMap(root, describeSpread, showOnLoad = true) {
     selection = params;
     const requestId = ++generation;
     if (showOnLoad) root.hidden = false;
-    summary.textContent = "Loading reception points…";
+    if (params.scope !== "team" || !lastTeamSignature) summary.textContent = "Loading reception points…";
     const query = new URLSearchParams({ ...params, kind: kind.value });
     if (showMuted) query.set("muted", showMuted.checked ? "1" : "0");
     try {
-      const response = await fetch("/api/reception-map?" + query);
-      const data = await response.json();
+      const response = transport ? null : await fetch("/api/reception-map?" + query);
+      const data = transport ? await transport() : await response.json();
       if (requestId !== generation) return;
-      if (!response.ok) throw new Error(data.error);
+      if (response && !response.ok) throw new Error(data.error);
       draw(data);
     } catch (error) {
       if (requestId === generation) {
+        lastTeamSignature = "";
         canvas.hidden = true;
         summary.textContent = error.message || "Could not load reception points.";
       }
@@ -150,5 +164,13 @@ function createReceptionMap(root, describeSpread, showOnLoad = true) {
     basemap.checked = event.detail;
     updateTiles();
   });
-  return { load, resize };
+  return {
+    load, resize, clear() {
+      ++generation;
+      lastTeamSignature = "";
+      selection = null;
+      markers?.clearLayers();
+      root.hidden = true;
+    }
+  };
 }

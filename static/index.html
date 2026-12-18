@@ -9,12 +9,13 @@
   <script src="/leaflet.js" defer></script>
   <script src="/reception-map.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/team.js" defer></script>
 </head>
 <body>
   <header>
     <div class="shell masthead">
       <span class="mark" aria-hidden="true">◉</span><span>Wireless Awareness</span>
-      <nav aria-label="Dashboard sections"><a href="#workspace">Snapshots</a><a href="#map">Map</a><a href="#rule-center">Rules</a><a href="#inventory">Compare uploads</a></nav>
+      <nav aria-label="Dashboard sections"><a href="#workspace">Snapshots</a><a href="#map">Map</a><a href="#team">Shared Drive</a><a href="#rule-center">Rules</a><a href="#inventory">Compare uploads</a></nav>
     </div>
   </header>
   <main class="shell">
@@ -95,6 +96,34 @@
       <p class="note" data-summary role="status"></p>
       <div class="reception-map" data-map aria-label="Phone reception locations from all uploaded snapshots" hidden></div>
     </section>
+    <details class="panel secondary-section" id="team">
+      <summary>Shared Drive</summary>
+      <form id="team-unlock" class="filters">
+        <label class="search">Team admin token<input id="team-token" type="password" autocomplete="off" required></label>
+        <button class="button" type="submit">Unlock team</button>
+      </form>
+      <p id="team-status" class="note" role="status"></p>
+      <div id="team-controls" hidden>
+        <div class="pager">
+          <button id="team-publish" type="button">Publish current phone rules</button>
+          <button id="team-lock" type="button">Lock team</button>
+        </div>
+        <form id="team-invite" class="filters">
+          <label class="search">Member name<input id="team-name" maxlength="48" required></label>
+          <button class="button" type="submit">Create invitation</button>
+        </form>
+        <p id="team-code" class="note" role="status"></p>
+        <div id="team-members"></div>
+        <section id="team-map" class="reception-section" hidden>
+          <h3>Live watch sightings</h3>
+          <p class="note">Each point is where a member’s phone heard a watched signal. The map refreshes every five seconds.</p>
+          <select data-kind hidden aria-label="Sighting type"><option value="all">Watch sightings</option></select>
+          <label><input type="checkbox" data-basemap> Load OpenStreetMap tiles</label>
+          <p class="note" data-summary role="status"></p>
+          <div class="reception-map" data-map aria-label="Shared phone reception locations" hidden></div>
+        </section>
+      </div>
+    </details>
     <details class="panel secondary-section" id="rule-center">
       <summary>Rules and phone transfers</summary>
       <details class="rules">

@@ -68,4 +68,24 @@ In Portainer, set the stack environment variables **WIGLE_API_NAME** and **WIGLE
 
 The credentials stay on the server. WiGLE results are displayed separately from local reception locations and are not added to the archive. The phone's offline drive scanning remains available.
 
+### Shared Drive over mobile data
+
+1. Set a unique **TEAM_ADMIN_TOKEN** of at least 32 characters in the existing Portainer stack and redeploy. Open **Shared Drive** on your home dashboard and unlock it with the token. **Publish current phone rules** takes a copy of the imported phone rules and queued dashboard rules for the team. Publish again after changes you want to share.
+2. Give your dashboard a public HTTPS address for the three phone endpoints only. For example, on an existing Caddy server pointed at the dashboard host:
+
+   ```caddy
+   team.example.com {
+       @phone path /api/team/v1/enroll /api/team/v1/rules /api/team/v1/events
+       handle @phone {
+           reverse_proxy 192.168.1.20:8097
+       }
+       respond 404
+   }
+   ```
+
+   Replace the domain and internal IP with yours. Keep the Docker dashboard port on the home network. The public endpoint needs a reachable HTTPS route from mobile data.
+3. Create a one-time invitation per phone and share the HTTPS URL and code with that member. In the APK, open **Watch rules → Shared Drive → Join a team**, enter the URL and code, and turn on **Share watched sightings** and **Record sighting locations** before driving.
+
+Shared Drive downloads published rules and checks for updates during a drive. Phone-level mutes can suppress local matches. A shared watch hit with a usable location sends the matching rule ID, event, time, GPS accuracy, phone reception coordinates, and optional RSSI. It does not upload whole snapshots or the observed radio address. The live map refreshes every five seconds, and recent offline hits are queued on the phone for retry. The map shows the last 30 days and the latest 1,000 points. Revoke a member under **Shared Drive** to stop future submissions from that phone.
+
 For a local preview without Docker, run `python -m pip install -r requirements.txt` and `python server.py` in this directory, then open `http://127.0.0.1:8080`.

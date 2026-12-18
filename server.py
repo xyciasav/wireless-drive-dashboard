@@ -18,6 +18,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import re2
+import team
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("DASHBOARD_DATA", ROOT / "data"))
@@ -43,6 +44,7 @@ ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/reception-map.js": ("reception-map.js", "text/javascript; charset=utf-8"),
+    "/team.js": ("team.js", "text/javascript; charset=utf-8"),
     "/leaflet.js": ("leaflet/leaflet.js", "text/javascript; charset=utf-8"),
     "/leaflet.css": ("leaflet/leaflet.css", "text/css; charset=utf-8"),
 }
@@ -136,6 +138,7 @@ def initialize():
             location_columns = {row["name"] for row in db.execute("PRAGMA table_info(reception_points)")}
             if "source" not in location_columns:
                 db.execute("ALTER TABLE reception_points ADD COLUMN source TEXT")
+        db.executescript(team.SCHEMA)
 
 
 def normalize_address(value):
@@ -295,13 +298,18 @@ def import_phone_rules(db, document):
     return {"muted": sum(rule["mute"] for rule in rules), "watched": sum(not rule["mute"] for rule in rules)}
 
 
-def register_phone_rule_matcher(db):
+def combined_phone_rules(db):
     combined = {}
     for rule in read_phone_rules(db):
         identity = phone_rule_key(rule)
         if identity not in combined or rule["mute"]:
             combined[identity] = rule
     combined.update((phone_rule_key(rule), rule) for rule in phone_export_document(db)["rules"])
+    return combined
+
+
+def register_phone_rule_matcher(db):
+    combined = combined_phone_rules(db)
     rules = sorted(combined.values(), key=lambda rule: not rule["mute"])
     for rule in rules:
         if rule["field"] == "NAME_REGEX":
@@ -595,7 +603,7 @@ def write_archive(db, destination):
         archive_path = destination / "wireless-archive.zip"
         with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.write(backup, backup.name)
-            for table in ("snapshots", "readings", "reception_points"):
+            for table in ("snapshots", "readings", "reception_points", "team_events"):
                 with archive.open(f"{table}.csv", "w", force_zip64=True) as member, io.TextIOWrapper(member, encoding="utf-8", newline="") as stream:
                     rows = copy.execute(f"SELECT * FROM {table}")
                     writer = csv.writer(stream)
@@ -609,6 +617,7 @@ def write_archive(db, destination):
                 "triage_rules": [dict(row) for row in copy.execute("SELECT * FROM triage_rules ORDER BY id")],
                 "imported_phone_rules": read_phone_rules(copy),
                 "rules_to_send_to_phone": phone_export_document(copy),
+                "published_team_rules": team.rules(copy),
             }
             archive.writestr("rules-and-labels.json", json.dumps(metadata, indent=2))
     return archive_path
@@ -631,6 +640,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path.startswith(("/api/team/v1/", "/api/team-admin/")):
+            self.team_request(url.path, write=False)
+            return
         if url.path in ASSETS:
             filename, mime = ASSETS[url.path]
             self.send_data(200, mime, (ROOT / "static" / filename).read_bytes())
@@ -723,6 +735,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path.startswith(("/api/team/v1/", "/api/team-admin/")):
+            self.team_request(path, write=True)
+            return
         if path == "/api/wigle/lookup":
             self.lookup_wigle()
             return
@@ -762,6 +777,56 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": str(error)})
             return
         self.send_json(200 if result["duplicate"] else 201, result)
+
+    def team_request(self, path, write):
+        try:
+            with closing(connect()) as db:
+                if path.startswith("/api/team-admin/"):
+                    team.admin(self.headers)
+                    if not write and path.endswith("/events"):
+                        self.send_json(200, team.map_points(db))
+                        return
+                    if not write and path.endswith("/members"):
+                        rows = db.execute("SELECT id, name FROM team_members ORDER BY name")
+                        self.send_json(200, {"members": [dict(row) for row in rows], "rules": len(team.rules(db))})
+                        return
+                    if write:
+                        payload = self.team_body()
+                        if path.endswith("/invite"):
+                            result = team.invite(db, payload["name"])
+                        elif path.endswith("/publish"):
+                            result = team.publish(db, combined_phone_rules(db))
+                        elif path.endswith("/revoke"):
+                            with db:
+                                db.execute("DELETE FROM team_members WHERE id = ?", (payload["id"],))
+                            result = {"revoked": True}
+                        else:
+                            raise team.TeamError(404, "Unknown team action.")
+                        self.send_json(200, result)
+                        return
+                elif path == "/api/team/v1/enroll" and write:
+                    self.send_json(200, team.enroll(db, self.team_body()["code"]))
+                    return
+                elif path == "/api/team/v1/rules" and not write:
+                    team.member(db, self.headers)
+                    self.send_json(200, {"rules": team.rules(db)})
+                    return
+                elif path == "/api/team/v1/events" and write:
+                    self.send_json(200, team.ingest(db, team.member(db, self.headers), self.team_body()))
+                    return
+                raise team.TeamError(404, "Unknown team action.")
+        except team.TeamError as error:
+            self.send_json(error.status, {"error": str(error)})
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            self.send_json(400, {"error": "Invalid team request."})
+
+    def team_body(self):
+        if self.headers.get_content_type() != "application/json":
+            raise team.TeamError(415, "Send JSON.")
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 < length <= 32_768:
+            raise team.TeamError(413, "The team request is too large.")
+        return json.loads(self.rfile.read(length))
 
     def lookup_wigle(self):
         if self.headers.get_content_type() != "application/json":

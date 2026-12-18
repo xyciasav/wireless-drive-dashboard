@@ -90,6 +90,7 @@ td:not(:first-child), th:not(:first-child) { white-space: nowrap; }
 .snapshot-row-actions button:disabled { opacity: .55; cursor: default; }
 .archive-map-panel .filters { margin-top: 10px; }
 .archive-map-panel .reception-map { min-height: 340px; height: min(65vh, 640px); }
+#team [hidden] { display: none; }
 body.map-view main > :not(#map) { display: none; }
 #reading-detail {
   width: min(550px, calc(100% - 24px)); max-height: calc(100% - 24px);
