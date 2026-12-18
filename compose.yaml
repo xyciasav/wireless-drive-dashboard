@@ -3,6 +3,9 @@ services:
     image: wireless-dashboard:local
     ports:
       - "${DASHBOARD_HOST_PORT:-8097}:8080"
+    environment:
+      WIGLE_API_NAME: "${WIGLE_API_NAME:-}"
+      WIGLE_API_TOKEN: "${WIGLE_API_TOKEN:-}"
     volumes:
       - wireless-data:/data
     restart: unless-stopped

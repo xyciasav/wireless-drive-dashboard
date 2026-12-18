@@ -62,4 +62,10 @@ The importer recognizes the app's timestamped filenames and uses the upload time
 
 Use **Export full archive** for a ZIP containing a consistent SQLite backup, the stored snapshot, observation, and GPS tables as CSV, and rules and labels as JSON. The ZIP contains the data the dashboard retained from your imports, including opted-in GPS points and addresses.
 
+### Optional WiGLE lookup
+
+In Portainer, set the stack environment variables **WIGLE_API_NAME** and **WIGLE_API_TOKEN** to your WiGLE API credentials and redeploy. Open a Wi-Fi signal's **Details** on Android or the dashboard and tap **Look up in WiGLE**. The phone asks for the dashboard URL on first use, for example `http://192.168.1.20:8097`. The dashboard sends the selected access-point address to WiGLE on demand and displays an exact historical match when available.
+
+The credentials stay on the server. WiGLE results are displayed separately from local reception locations and are not added to the archive. The phone's offline drive scanning remains available.
+
 For a local preview without Docker, run `python -m pip install -r requirements.txt` and `python server.py` in this directory, then open `http://127.0.0.1:8080`.

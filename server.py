@@ -1,4 +1,5 @@
 import csv
+import base64
 import hashlib
 import io
 import json
@@ -13,12 +14,15 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 import re2
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("DASHBOARD_DATA", ROOT / "data"))
 MAX_BYTES = 4 * 1024 * 1024
+WIGLE_SEARCH = "https://api.wigle.net/api/v2/network/search"
 RADIOS = {"BLE", "WIFI", "CLASSIC"}
 SIGNAL_STATES = {"review", "saved", "known", "ignored"}
 UNNAMED_RADIOS = {"UNNAMED_BLE": "BLE", "UNNAMED_WIFI": "WIFI"}
@@ -139,6 +143,53 @@ def normalize_address(value):
     return value if re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", value) and value not in {
         "00:00:00:00:00:00", "02:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"
     } else ""
+
+
+class WiGLEError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def wigle_lookup(address):
+    name, token = os.environ.get("WIGLE_API_NAME"), os.environ.get("WIGLE_API_TOKEN")
+    if not name or not token:
+        raise WiGLEError(503, "WiGLE is not configured on this dashboard. Set its API name and token in Portainer.")
+    encoded = base64.b64encode(f"{name}:{token}".encode()).decode("ascii")
+    request = Request(WIGLE_SEARCH + "?" + urlencode({"netid": address}),
+                      headers={"Accept": "application/json", "Authorization": f"Basic {encoded}"})
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=6) as response:
+            payload = json.loads(response.read(512 * 1024))
+    except HTTPError as error:
+        if error.code == 429:
+            raise WiGLEError(429, "WiGLE's query limit has been reached. Try again later.") from None
+        if error.code in {401, 403}:
+            raise WiGLEError(502, "WiGLE rejected the dashboard's API credentials or access.") from None
+        raise WiGLEError(502, "WiGLE could not complete the lookup.") from None
+    except (URLError, OSError, ValueError):
+        raise WiGLEError(502, "WiGLE is unreachable or returned an unreadable result.") from None
+    if not isinstance(payload, dict) or not payload.get("success") or not isinstance(payload.get("results"), list):
+        raise WiGLEError(502, "WiGLE could not complete the lookup.")
+    for row in payload["results"]:
+        if not isinstance(row, dict) or not isinstance(row.get("netid"), str) or normalize_address(row["netid"]) != address:
+            continue
+        latitude, longitude = row.get("trilat"), row.get("trilong")
+        has_position = (type(latitude) in {int, float} and type(longitude) in {int, float}
+                        and -90 <= latitude <= 90 and -180 <= longitude <= 180
+                        and (latitude != 0 or longitude != 0))
+        return {
+            "found": True, "address": address,
+            "ssid": row["ssid"][:160] if isinstance(row.get("ssid"), str) else "",
+            "last_seen": row["lasttime"][:45] if isinstance(row.get("lasttime"), str) else "",
+            "latitude": latitude if has_position else None, "longitude": longitude if has_position else None,
+        }
+    return {"found": False, "address": address}
 
 
 def read_phone_rules(db):
@@ -672,6 +723,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/wigle/lookup":
+            self.lookup_wigle()
+            return
         if path == "/api/phone-rules":
             self.upload_phone_rules()
             return
@@ -708,6 +762,28 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": str(error)})
             return
         self.send_json(200 if result["duplicate"] else 201, result)
+
+    def lookup_wigle(self):
+        if self.headers.get_content_type() != "application/json":
+            self.send_json(415, {"error": "Send a JSON Wi-Fi address."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 1024:
+                raise ValueError
+            payload = json.loads(self.rfile.read(length))
+            address = normalize_address(payload["address"])
+            if not address:
+                raise ValueError
+        except (ValueError, TypeError, AttributeError, KeyError):
+            self.send_json(400, {"error": "Choose a valid Wi-Fi access-point address."})
+            return
+        try:
+            result = wigle_lookup(address)
+        except WiGLEError as error:
+            self.send_json(error.status, {"error": str(error)})
+            return
+        self.send_json(200, result)
 
     def upload_phone_rules(self):
         if self.headers.get_content_type() != "application/json":

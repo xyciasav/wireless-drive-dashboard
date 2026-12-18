@@ -686,6 +686,11 @@ function showReading(row, open = false) {
         muted: byId("show-phone-muted").checked || row.phone_state === "ignored" ? "1" : "0" });
       byId("snapshot-reception").scrollIntoView({ block: "start" });
     });
+    if (row.radio === "WIFI") {
+      const lookup = make("button", "Look up in WiGLE", links);
+      lookup.type = "button";
+      lookup.addEventListener("click", () => showWiGLELookup(row.address, lookup));
+    }
   }
   if (row.name) {
     const button = make("button", "Compare across uploads", links);
@@ -708,6 +713,34 @@ function showReading(row, open = false) {
     });
   }
   if (open && !dialog.open) dialog.showModal();
+}
+
+async function showWiGLELookup(address, button) {
+  const status = byId("reading-detail-status");
+  button.disabled = true;
+  status.textContent = "Looking up this Wi-Fi address in WiGLE…";
+  try {
+    const result = await postRule("/api/wigle/lookup", { address });
+    if (activeReading?.address !== address || !byId("reading-detail").open) return;
+    if (!result.found) {
+      status.textContent = "WiGLE has no exact match for this address.";
+      return;
+    }
+    const details = ["WiGLE historical estimate", result.ssid, result.last_seen && "Last seen " + result.last_seen];
+    status.textContent = details.filter(Boolean).join(" · ");
+    if (result.latitude !== null && result.longitude !== null) {
+      const { latitude, longitude } = result;
+      const link = make("a", "Open historical location", status);
+      link.href = `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=16/${latitude}/${longitude}`;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      status.insertBefore(document.createTextNode(" · "), link);
+    }
+  } catch (error) {
+    if (activeReading?.address === address) status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function refreshRuleState() {
