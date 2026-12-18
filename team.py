@@ -134,7 +134,11 @@ def ingest(db, reporter, payload):
             accepted.append(event_id)
         db.executemany("INSERT OR IGNORE INTO team_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
         db.execute("DELETE FROM team_events WHERE time_ms < ?", (now - 30 * DAY_MS,))
-    return {"acknowledged": accepted}
+        placeholders = ",".join("?" for _ in accepted)
+        on_map = [row["event_id"] for row in db.execute(
+            f"SELECT event_id FROM team_events WHERE member_id = ? AND event_id IN ({placeholders})",
+            (reporter["id"], *accepted))]
+    return {"acknowledged": accepted, "on_map": on_map}
 
 
 def map_points(db):
