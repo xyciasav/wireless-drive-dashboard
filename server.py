@@ -138,6 +138,7 @@ def initialize():
                 db.execute("ALTER TABLE snapshots ADD COLUMN sensor_id TEXT")
                 db.execute("ALTER TABLE snapshots ADD COLUMN source_name TEXT")
                 db.execute("ALTER TABLE snapshots ADD COLUMN capture_metadata TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS snapshots_sensor_time ON snapshots(sensor_id, captured_at DESC)")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(readings)")}
             if "measurement" not in columns:
                 db.execute("ALTER TABLE readings ADD COLUMN measurement TEXT")
@@ -511,6 +512,27 @@ def archive_sensor_capture(capture):
         return write_snapshot(db, capture["source_name"] + " · Wi-Fi scan", "sensor:" + capture["id"],
                                      capture["ended_at"], capture["timestamp_source"], readings, locations, metadata,
                                      capture["readings"])["id"]
+
+
+def sensor_signal_history(db, sensor_id, address, frequency):
+    """Return comparable readings for one receiver, address and frequency."""
+    address = normalize_address(address) if isinstance(address, str) else ""
+    if not address or type(frequency) is not int or not 2000 <= frequency <= 7000:
+        raise sensors.SensorError("Choose a valid Wi-Fi reading.")
+    rows = db.execute("""
+        SELECT s.captured_at, s.id AS snapshot_id, r.rssi, r.measurement
+        FROM snapshots s JOIN readings r ON r.snapshot_id = s.id
+        WHERE s.sensor_id = ? AND r.radio = 'WIFI' AND r.address = ?
+          AND json_extract(r.measurement, '$.frequency_mhz') = ?
+        ORDER BY s.captured_at DESC, s.id DESC LIMIT 60
+    """, (sensor_id, address, frequency))
+    result = []
+    for row in rows:
+        measurement = json.loads(row["measurement"]) if row["measurement"] else {}
+        result.append({"captured_at": row["captured_at"], "snapshot_id": row["snapshot_id"],
+                       "rssi": row["rssi"], "noise": numeric(measurement.get("nf")),
+                       "snr": numeric(measurement.get("snr"))})
+    return list(reversed(result))
 
 
 def signal_type(name, hint):
@@ -935,6 +957,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         db.execute("UPDATE sensor_captures SET pending=0, snapshot_id=? WHERE id=?",
                                    (snapshot_id, capture["id"]))
                     result = {"snapshot_id": snapshot_id}
+                elif action == "history":
+                    sensor_id = sensors.get(db, payload.get("id"))["id"]
+                    with closing(connect()) as archive_db:
+                        result = {"points": sensor_signal_history(archive_db, sensor_id, payload.get("address"),
+                                                                   payload.get("frequency"))}
                 elif action in ("latest", "collect", "start", "pause"):
                     result = sensors.collection_action(db, payload, action)
                 elif action in ("test", "scan", "cancel", "file"):

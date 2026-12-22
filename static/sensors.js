@@ -7,6 +7,9 @@
   const overview = byId("sensor-overview");
   const settings = byId("sensor-settings");
   const settingsButton = byId("sensor-settings-button");
+  const history = byId("sensor-signal-history");
+  const historyChart = byId("sensor-history-chart");
+  let historyPoints = [];
   let token = "";
   let sensors = [];
   let latest = null;
@@ -103,6 +106,8 @@
 
   function showLatest(result) {
     latest = result;
+    history.hidden = true;
+    historyPoints = [];
     actions.querySelector('[data-action="archive"]').disabled =
       !latest?.capture?.readings.length || Boolean(latest.snapshot_id);
     const panel = byId("sensor-latest");
@@ -115,21 +120,116 @@
     const mode = capture.collection_mode === "manual-diagnostic" ? "Test scan" : "Collector scan";
     make("p", `${capture.readings.length} observations · ${mode} · ${new Date(capture.ended_at).toLocaleString()}`, panel);
     if (result.snapshot_id) make("p", `Archived as snapshot #${result.snapshot_id}. Refresh Snapshots to view it.`, panel);
+    const channels = new Map();
+    for (const reading of capture.readings) {
+      if (reading.frequency_mhz != null) {
+        channels.set(reading.frequency_mhz, (channels.get(reading.frequency_mhz) || 0) + 1);
+      }
+    }
+    if (channels.size) {
+      const busy = [...channels].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 5);
+      make("p", "Most networks seen by frequency · " + busy.map(([frequency, count]) =>
+        `${frequency} MHz (${count})`).join(" · "), panel).className = "note";
+    }
     const wrap = make("div", undefined, panel);
     wrap.className = "table-wrap";
     wrap.tabIndex = 0;
     wrap.setAttribute("aria-label", "Wi-Fi observations");
     const table = make("table", undefined, wrap);
     const heading = make("tr", undefined, make("thead", undefined, table));
-    for (const title of ["SSID", "BSSID", "Channel", "RSSI", "Noise", "SNR"]) make("th", title, heading);
+    for (const title of ["SSID", "BSSID", "Channel", "RSSI", "Noise", "SNR", "History"]) make("th", title, heading);
     const body = make("tbody", undefined, table);
     for (const reading of capture.readings) {
       const row = make("tr", undefined, body);
       for (const value of [reading.ssid || "Blank SSID", reading.address, reading.channel, reading.sig, reading.nf, reading.snr]) {
         make("td", value ?? "Unavailable", row);
       }
+      const cell = make("td", undefined, row);
+      if (reading.frequency_mhz == null) {
+        cell.textContent = "Frequency unavailable";
+        continue;
+      }
+      const button = make("button", "View", cell);
+      button.type = "button";
+      button.setAttribute("aria-label", `View history for ${reading.ssid || reading.address} at ${reading.frequency_mhz} MHz`);
+      button.addEventListener("click", () => work(async () => {
+        const id = select.value;
+        const { points } = await call({ action: "history", id, address: reading.address, frequency: reading.frequency_mhz });
+        if (id === select.value) showHistory(reading, points);
+        return "";
+      }));
     }
   }
+
+  function drawHistory() {
+    if (history.hidden || historyChart.hidden || !historyPoints.length) return;
+    const width = historyChart.clientWidth;
+    const height = historyChart.clientHeight;
+    if (!width || !height) return;
+    const scale = window.devicePixelRatio || 1;
+    historyChart.width = width * scale;
+    historyChart.height = height * scale;
+    const ctx = historyChart.getContext("2d");
+    ctx.scale(scale, scale);
+    const data = historyPoints;
+    const values = data.flatMap((point) => [point.rssi, point.noise]).filter(Number.isFinite);
+    const low = Math.floor(Math.min(...values) / 10) * 10 - 5;
+    const high = Math.ceil(Math.max(...values) / 10) * 10 + 5;
+    const first = Date.parse(data[0].captured_at);
+    const span = Date.parse(data.at(-1).captured_at) - first;
+    const x = (point) => span ? 50 + (width - 65) * (Date.parse(point.captured_at) - first) / span : width / 2;
+    const y = (value) => 14 + (height - 36) * (high - value) / (high - low);
+    ctx.font = "12px system-ui";
+    ctx.fillStyle = "#b8c4d6";
+    ctx.strokeStyle = "#354256";
+    for (let i = 0; i <= 4; i++) {
+      const value = high - (high - low) * i / 4;
+      ctx.fillText(String(Math.round(value)), 4, y(value) + 4);
+      ctx.beginPath(); ctx.moveTo(50, y(value)); ctx.lineTo(width - 15, y(value)); ctx.stroke();
+    }
+    const dateLabel = (point) => new Date(point.captured_at).toLocaleString([], {
+      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"
+    });
+    ctx.fillText(dateLabel(data[0]), 50, height - 4);
+    if (span && width >= 350) {
+      ctx.textAlign = "right";
+      ctx.fillText(dateLabel(data.at(-1)), width - 15, height - 4);
+    }
+    for (const [field, color] of [["rssi", "#8ab8ff"], ["noise", "#e9b587"]]) {
+      ctx.fillStyle = color;
+      for (const point of data) {
+        if (!Number.isFinite(point[field])) continue;
+        ctx.beginPath(); ctx.arc(x(point), y(point[field]), 3, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+
+  function showHistory(reading, points) {
+    history.hidden = false;
+    historyPoints = points;
+    const summary = byId("sensor-history-summary");
+    summary.textContent = `${reading.ssid || reading.address} · ${reading.frequency_mhz} MHz · ` +
+      (points.length ? `${points.length} archived scans · RSSI (blue), noise (amber), both in dBm` :
+        "No archived readings at this frequency. Archive this scan to start a history.");
+    const rows = byId("sensor-history-rows");
+    rows.replaceChildren();
+    historyChart.hidden = !points.some((point) => Number.isFinite(point.rssi) || Number.isFinite(point.noise));
+    history.scrollIntoView({ block: "nearest" });
+    if (!points.length) return;
+    drawHistory();
+    const table = make("table", undefined, rows);
+    const head = make("tr", undefined, make("thead", undefined, table));
+    for (const label of ["Scan time", "RSSI (dBm)", "Noise (dBm)", "SNR (dB)"]) make("th", label, head);
+    const body = make("tbody", undefined, table);
+    for (const point of [...points].reverse()) {
+      const row = make("tr", undefined, body);
+      for (const value of [new Date(point.captured_at).toLocaleString(), point.rssi, point.noise, point.snr]) {
+        make("td", value ?? "Unavailable", row);
+      }
+    }
+  }
+
+  new ResizeObserver(drawHistory).observe(history);
 
   async function refresh(id) {
     sensors = await call();

@@ -283,6 +283,12 @@
           </div>
         </div>
         <div id="sensor-latest"></div>
+        <section id="sensor-signal-history" class="sensor-box" aria-labelledby="sensor-history-title" hidden>
+          <h3 id="sensor-history-title">Signal history</h3>
+          <p id="sensor-history-summary" class="note" role="status"></p>
+          <canvas id="sensor-history-chart" role="img" aria-label="Archived RSSI and noise by scan time" hidden></canvas>
+          <div id="sensor-history-rows" class="table-wrap"></div>
+        </section>
       </section>
       <details class="sensor-box">
         <summary>Scheduled collection</summary>

@@ -72,6 +72,12 @@ class CollectorTests(unittest.TestCase):
                 self.assertEqual((stats["observations"], stats["addresses"], stats["samples"]), (3, 1, 3))
                 points = server.reception_map(db, {"scope": ["archive"], "sensor": ["B"]})["points"]
                 self.assertEqual([(point["sensor_id"], point["latitude"]) for point in points], [("B", 46)])
+                history = server.sensor_signal_history(db, "A", addr, 2412)
+                self.assertEqual(len(history), 1)
+                self.assertEqual((history[0]["rssi"], history[0]["noise"], history[0]["snr"]), (-63, -95, 32))
+                self.assertEqual(server.sensor_signal_history(db, "A", addr, 2437), [])
+                other = server.sensor_signal_history(db, "B", addr, 2412)
+                self.assertNotEqual(history[0]["snapshot_id"], other[0]["snapshot_id"])
                 self.assertTrue(server.write_archive(db, Path(directory)).is_file())
             with closing(sensors.connect(Path(directory))) as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM sensor_jobs").fetchone()[0], 0)
