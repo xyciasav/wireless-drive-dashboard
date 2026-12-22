@@ -23,10 +23,14 @@
     <section class="intro">
       <div><h1>Drive archive</h1><p>Import snapshots from your phone and see what you heard on each drive.</p></div>
       <form id="upload">
-        <label class="button" for="files">Import CSV files</label>
-        <input id="files" type="file" accept=".csv,text/csv" multiple>
-        <label class="button" for="phone-rules-file">Import phone rules</label>
-        <input id="phone-rules-file" type="file" accept=".json,application/json">
+        <label class="upload-control" for="files">
+          <input id="files" type="file" accept=".csv,text/csv" multiple>
+          <span class="button">Import CSV files</span>
+        </label>
+        <label class="upload-control" for="phone-rules-file">
+          <input id="phone-rules-file" type="file" accept=".json,application/json">
+          <span class="button">Import phone rules</span>
+        </label>
         <a class="button secondary" href="/api/archive.zip" download>Export full archive</a>
         <p id="import-status" role="status"></p>
       </form>
