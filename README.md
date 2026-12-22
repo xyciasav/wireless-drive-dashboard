@@ -99,3 +99,33 @@ Use two hostnames on your existing tunnel. Keep the dashboard port reachable onl
 The [cloudflared example](cloudflared.example.yml) is for a locally managed tunnel. Replace the example hostnames, private origin, credentials path, team name, and audience tag. For a remotely managed tunnel, configure the same hostname rules, phone path expression, Host override, and Access validation in the Cloudflare dashboard. Enable **Disable Chunked Encoding** in the tunnel origin settings because the dashboard reads POST bodies using a content length.
 
 For a local preview without Docker, run `python -m pip install -r requirements.txt` and `python server.py` in this directory, then open `http://127.0.0.1:8080`.
+
+## MikroTik Sensors bench preview
+
+Open **Sensors** in the dashboard navigation. Use the existing dashboard admin token to unlock it, choose **Add sensor**, enter the collector password, and save. Then run **Test connection** before **Run test scan**. **View diagnostics** shows the returned fields, reply types, first reply time, terminal status and scan rows. Fixture retrieval requests an existing file by exact name and displays the byte count and digest if RouterOS returns its contents. It does not delete or alter the fixture.
+
+Backend settings for an isolated bench deployment:
+
+| Setting | Purpose |
+| --- | --- |
+| `TEAM_ADMIN_TOKEN` | Existing dashboard administrator token, at least 32 characters |
+| `SENSOR_ENCRYPTION_KEY` | A separately managed Fernet key. Generate once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and store as a private deployment secret. |
+| `SENSOR_ALLOWED_NETWORKS` | Comma-separated approved CIDRs. Use the individual sensor's /32 when possible. Empty denies all sensor connections. |
+| `SENSOR_ALLOWED_PORTS` | Optional comma-separated ports, default `8728,8729`. |
+| `SENSOR_HOST_ALIASES` | Optional JSON mapping of hostnames to pinned sensor IPs. The IP must also be in the approved networks. |
+| `SENSOR_ALLOW_PLAINTEXT_BENCH` | Set to `1` only for trusted, isolated API bench tests. Default denies plaintext API connections. |
+| `SENSOR_CA_FILE` | Optional private CA bundle mounted into the dashboard, for certificate-validated API-SSL. The certificate must match the configured host. |
+
+Use the loopback preview or a private HTTPS admin route for credential entry. The phone-facing tunnel route should continue to allow only the existing Shared Drive endpoints. Configuration and encrypted credentials live in `sensors.sqlite3` in the dashboard data directory, separate from the ordinary dashboard ZIP export. To back up sensors, take a consistent SQLite backup of that file and back up the key separately. Restore both together. If the key is lost, replace the credentials through the UI. Do not copy the preview key into a production deployment.
+
+Bench diagnostics do not start scheduled scans or write observations to the archive. Start, pause, resume, and automatic archiving are reserved for the approved stationary collector phase.
+
+## Stationary collector
+
+Redeploy the Git stack using `compose.git.yaml` and keep the existing `wireless-data` volume and dashboard port. The stack starts a separate collector process without a published port. It reads sensor settings and writes captures through the shared local data volume. Use a local Docker volume shared by these two containers on the same host.
+
+Set `SENSOR_COLLECTOR_ENABLED=1`, `SENSOR_ALLOWED_NETWORKS` to the sensor's IP with a /32 suffix, and `SENSOR_ENCRYPTION_KEY` to the separately backed-up key. Keep the dashboard admin token configured. For a private issuing CA, place its public PEM in the data volume and set `SENSOR_CA_FILE=/data/sensor-ca.pem` in the stack. Use a certificate whose subject alternative name matches the sensor host as configured in Sensors. If using a DNS name, set `SENSOR_HOST_ALIASES` to a JSON map of that name to the approved IP. Verify API-SSL with **Test connection** before collecting. Regular collection requires API-SSL. The explicit plaintext bench switch only applies to diagnostic calls.
+
+Open **Sensors**, add or edit the sensor and save its credentials. Use **Collect once**, then **Latest observations** to inspect the capture, or **Start or resume** and **Pause collection** to control scheduled polling. Pause allows a scan already in progress to finish. **Archive latest scan** queues an individual capture for archiving. Enable **Automatically archive future scans** for new captures. Snapshots can be searched by sensor name. Optional map points represent the configured receiver position. Exported archives include sensor source and measurements for archived captures but exclude the sensor database and credentials.
+
+By default the collector keeps five recent previews per sensor along with pending archive work. Set `SENSOR_PREVIEW_LIMIT` on the collector to change this (1–100). The same limit caps the pending queue before collection pauses for storage recovery. Archived snapshots use the existing archive retention workflow. Back up `sensors.sqlite3` separately with SQLite's backup mechanism if you need sensor configuration or queued captures. Save the encryption key separately.

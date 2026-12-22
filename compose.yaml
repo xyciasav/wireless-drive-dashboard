@@ -4,12 +4,37 @@ services:
     ports:
       - "${DASHBOARD_HOST_PORT:-8097}:8080"
     environment:
+      SENSOR_ENCRYPTION_KEY: "${SENSOR_ENCRYPTION_KEY:-}"
+      SENSOR_ALLOWED_NETWORKS: "${SENSOR_ALLOWED_NETWORKS:-}"
+      SENSOR_ALLOWED_PORTS: "${SENSOR_ALLOWED_PORTS:-8728,8729}"
+      SENSOR_HOST_ALIASES: "${SENSOR_HOST_ALIASES:-}"
+      SENSOR_ALLOW_PLAINTEXT_BENCH: "${SENSOR_ALLOW_PLAINTEXT_BENCH:-0}"
+      SENSOR_CA_FILE: "${SENSOR_CA_FILE:-}"
       WIGLE_API_NAME: "${WIGLE_API_NAME:-}"
       WIGLE_API_TOKEN: "${WIGLE_API_TOKEN:-}"
       TEAM_ADMIN_TOKEN: "${TEAM_ADMIN_TOKEN:-}"
       TEAM_PUBLIC_HOST: "${TEAM_PUBLIC_HOST:-}"
     volumes:
       - wireless-data:/data
+    restart: unless-stopped
+
+  wireless-collector:
+    image: wireless-dashboard:local
+    pull_policy: never
+    command: ["python", "collector.py"]
+    depends_on:
+      - wireless-dashboard
+    environment:
+      SENSOR_PREVIEW_LIMIT: "${SENSOR_PREVIEW_LIMIT:-5}"
+      SENSOR_COLLECTOR_ENABLED: "${SENSOR_COLLECTOR_ENABLED:-0}"
+      SENSOR_ENCRYPTION_KEY: "${SENSOR_ENCRYPTION_KEY:-}"
+      SENSOR_ALLOWED_NETWORKS: "${SENSOR_ALLOWED_NETWORKS:-}"
+      SENSOR_ALLOWED_PORTS: "${SENSOR_ALLOWED_PORTS:-8728,8729}"
+      SENSOR_HOST_ALIASES: "${SENSOR_HOST_ALIASES:-}"
+      SENSOR_CA_FILE: "${SENSOR_CA_FILE:-}"
+    volumes:
+      - wireless-data:/data
+    stop_grace_period: 50s
     restart: unless-stopped
 
 volumes:

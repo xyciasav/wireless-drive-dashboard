@@ -1,1 +1,2 @@
 google-re2==1.1.20261208
+cryptography>=44,<50

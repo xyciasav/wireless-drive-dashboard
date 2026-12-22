@@ -221,11 +221,14 @@ function renderSnapshots() {
   const list = byId("snapshots");
   list.replaceChildren();
   const query = byId("snapshot-search").value.trim().toLowerCase();
-  const visible = snapshots.some((row) => [row.filename, date(row.captured_at)].some((part) => part.toLowerCase().includes(query)));
+  const matches = (row) => [row.filename, row.source_name || "Historical / imported", date(row.captured_at)]
+    .some((part) => part.toLowerCase().includes(query));
+  const visible = snapshots.some(matches);
   if (!visible) make("p", snapshots.length ? "No matching snapshots." : "Your imported drives will appear here.", list);
   snapshots.forEach((row, index) => {
-    if (![row.filename, date(row.captured_at)].some((part) => part.toLowerCase().includes(query))) return;
-    const button = make("button", "#" + (snapshots.length - index) + " · " + date(row.captured_at), list);
+    if (!matches(row)) return;
+    const button = make("button", "#" + (snapshots.length - index) + " · " + date(row.captured_at)
+      + (row.source_name ? " · " + row.source_name : ""), list);
     button.type = "button";
     button.setAttribute("aria-pressed", String(row.id === selected));
     make("small", `${number(row.total)} rows · ${row.time_source === "upload" ? "Upload time" : "Export time"}`, button);

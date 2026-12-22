@@ -10,12 +10,13 @@
   <script src="/reception-map.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/team.js" defer></script>
+  <script src="/sensors.js" defer></script>
 </head>
 <body>
   <header>
     <div class="shell masthead">
       <span class="mark" aria-hidden="true">◉</span><span>Wireless Awareness</span>
-      <nav aria-label="Dashboard sections"><a href="#workspace">Snapshots</a><a href="#map">Map</a><a href="#team">Shared Drive</a><a href="#rule-center">Rules</a><a href="#inventory">Compare uploads</a></nav>
+      <nav aria-label="Dashboard sections"><a href="#workspace">Snapshots</a><a href="#map">Map</a><a href="#team">Shared Drive</a><a href="#sensors">Sensors</a><a href="#rule-center">Rules</a><a href="#inventory">Compare uploads</a></nav>
     </div>
   </header>
   <main class="shell">
@@ -220,7 +221,55 @@
         <p class="note" id="name-history-note" role="status"></p>
       </div>
     </details>
-  </main>
+  <section id="sensors" class="panel" aria-labelledby="sensor-title">
+  <h2 id="sensor-title">Sensors</h2>
+  <form id="sensor-unlock">
+    <label>Dashboard admin token <input name="token" type="password" required autocomplete="off"></label>
+    <button>Open Sensors</button>
+  </form>
+  <p id="sensor-message" role="status"></p>
+  <div id="sensor-controls" hidden>
+    <label>Saved sensor <select id="sensor-select"></select></label>
+    <form id="sensor-form">
+      <div class="filters">
+        <label>Display name <input name="name" maxlength="80" required></label>
+        <label>Sensor type <select name="type"><option value="mikrotik">MikroTik RouterOS</option></select></label>
+        <label>Host <input name="host" required></label>
+        <label>Protocol <select name="protocol"><option value="api">API (plaintext bench only)</option><option value="api-ssl">API-SSL (verified TLS)</option></select></label>
+        <label>Port <input name="port" type="number" min="1" max="65535" required></label>
+        <label>Username <input name="username" required autocomplete="off"></label>
+        <label>Password <input name="password" type="password" maxlength="256" autocomplete="new-password"></label>
+        <label>Wireless interface <input name="interface" required></label>
+        <label>Scan duration (seconds) <input name="duration" type="number" min="1" max="15" required></label>
+        <label>Scan interval (seconds) <input name="interval" type="number" min="30" max="86400" required></label>
+        <label>Receiver latitude <input name="latitude" type="number" step="any" min="-90" max="90"></label>
+        <label>Receiver longitude <input name="longitude" type="number" step="any" min="-180" max="180"></label>
+      </div>
+      <label>Notes <textarea name="notes" maxlength="500"></textarea></label>
+      <p>Scheduled collection starts only when you select Start or resume.</p>
+      <label><input type="checkbox" name="archive"> Automatically archive future scans</label>
+      <button>Save sensor</button>
+    </form>
+    <p>Diagnostics use the saved configuration.</p>
+    <div id="sensor-actions">
+      <button type="button" data-action="test">Test connection</button>
+      <button type="button" data-action="scan">Run test scan</button>
+      <button type="button" data-action="cancel">Test cancellation</button>
+      <button type="button" data-action="remove">Remove sensor</button>
+      <label>Existing fixture filename <input id="sensor-filename" placeholder="rf-v64924"></label>
+      <button type="button" data-action="file">Test file retrieval</button>
+      <button type="button" data-action="collect">Collect once</button>
+      <button type="button" data-action="start">Start or resume</button>
+      <button type="button" data-action="pause">Pause collection</button>
+      <button type="button" data-action="latest">Latest observations</button>
+      <button type="button" data-action="archive" disabled>Archive latest scan</button>
+    </div>
+    <p id="sensor-summary"></p>
+    <div id="sensor-latest" class="table-wrap"></div>
+    <details><summary>View diagnostics</summary><pre id="sensor-report"></pre></details>
+  </div>
+</section>
+</main>
   <dialog id="reading-detail" aria-labelledby="reading-detail-title">
     <form method="dialog" class="dialog-head">
       <h2 id="reading-detail-title">Signal details</h2><button type="submit" class="name-link">Close</button>

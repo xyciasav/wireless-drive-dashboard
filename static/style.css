@@ -124,3 +124,4 @@ body.map-view main > :not(#map) { display: none; }
   #readings td:not(:first-child):not(:last-child)::before { content: attr(data-label); color: #b8c4d6; }
   #readings td:last-child { grid-column: 1 / -1; justify-content: flex-end; }
 }
+ .sensor-report { max-height: 28rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

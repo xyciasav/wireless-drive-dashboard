@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import re2
 import team
+import sensors
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("DASHBOARD_DATA", ROOT / "data"))
@@ -45,6 +46,7 @@ ASSETS = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/reception-map.js": ("reception-map.js", "text/javascript; charset=utf-8"),
     "/team.js": ("team.js", "text/javascript; charset=utf-8"),
+    "/sensors.js": ("sensors.js", "text/javascript; charset=utf-8"),
     "/leaflet.js": ("leaflet/leaflet.js", "text/javascript; charset=utf-8"),
     "/leaflet.css": ("leaflet/leaflet.css", "text/css; charset=utf-8"),
 }
@@ -131,7 +133,14 @@ def initialize():
         """)
         with db:
             db.execute("BEGIN IMMEDIATE")
+            snapshot_columns = {row["name"] for row in db.execute("PRAGMA table_info(snapshots)")}
+            if "sensor_id" not in snapshot_columns:
+                db.execute("ALTER TABLE snapshots ADD COLUMN sensor_id TEXT")
+                db.execute("ALTER TABLE snapshots ADD COLUMN source_name TEXT")
+                db.execute("ALTER TABLE snapshots ADD COLUMN capture_metadata TEXT")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(readings)")}
+            if "measurement" not in columns:
+                db.execute("ALTER TABLE readings ADD COLUMN measurement TEXT")
             for column in ("address", "company_ids", "service_ids", "classification"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE readings ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
@@ -431,10 +440,16 @@ def import_snapshot(db, filename, payload):
     rows, locations = load_csv(payload)
     captured_at, time_source = capture_time(filename)
     digest = hashlib.sha256(payload).hexdigest()
+    return write_snapshot(db, filename, digest, captured_at, time_source, rows, locations)
+
+
+def write_snapshot(db, filename, digest, captured_at, time_source, rows, locations, capture=None, measurements=()):
     with db:
         cursor = db.execute(
-            "INSERT OR IGNORE INTO snapshots(digest, filename, captured_at, time_source) VALUES (?, ?, ?, ?)",
-            (digest, filename, captured_at, time_source),
+            """INSERT OR IGNORE INTO snapshots(digest, filename, captured_at, time_source, sensor_id, source_name, capture_metadata)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (digest, filename, captured_at, time_source, capture["sensor_id"] if capture else None,
+             capture["source_name"] if capture else None, json.dumps(capture) if capture else None),
         )
         if cursor.rowcount == 0:
             existing = db.execute("SELECT id FROM snapshots WHERE digest = ?", (digest,)).fetchone()
@@ -445,6 +460,9 @@ def import_snapshot(db, filename, payload):
                         name_exported, reading_index, classification)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        ((snapshot_id, *row) for row in rows))
+        if measurements:
+            db.executemany("UPDATE readings SET measurement=? WHERE snapshot_id=? AND reading_index=?",
+                           ((json.dumps(row), snapshot_id, index) for index, row in enumerate(measurements, 1)))
         db.executemany("""INSERT INTO reception_points(snapshot_id, reading_index, time_ms, latitude, longitude, accuracy, rssi, event, source)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        ((snapshot_id, *point) for point in locations))
@@ -655,6 +673,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if not self.allows_public_team_request(url.path):
             return
+        if url.path == "/api/sensor-admin":
+            self.sensor_request()
+            return
         if url.path.startswith(("/api/team/v1/", "/api/team-admin/")):
             self.team_request(url.path, write=False)
             return
@@ -677,7 +698,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             if url.path == "/api/snapshots":
                 rows = db.execute("""
-                    SELECT s.id, s.filename, s.captured_at, s.time_source, COUNT(*) AS total,
+                    SELECT s.id, s.filename, s.captured_at, s.time_source, s.sensor_id, s.source_name, COUNT(*) AS total,
                            SUM(r.radio = 'WIFI') AS wifi, SUM(r.radio = 'BLE') AS ble,
                            SUM(r.radio = 'CLASSIC') AS classic, SUM(r.hint <> '') AS hints
                     FROM snapshots s JOIN readings r ON r.snapshot_id = s.id
@@ -686,7 +707,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif re.fullmatch(r"/api/snapshots/\d{1,15}", url.path):
                 register_phone_rule_matcher(db)
                 rows = db.execute("""
-                    SELECT radio, rssi, age, samples, name, hint, address, classification,
+                    SELECT radio, rssi, age, samples, name, hint, address, classification, measurement,
                            phone_state(radio, name, name_key, name_exported,
                                        address, company_ids, service_ids) AS phone_state
                     FROM readings WHERE snapshot_id = ?
@@ -740,6 +761,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 for row in data:
                     row.update(signal_type(row["name"], row["hint"]))
                     row["classification"] = json.loads(row["classification"]) if row["classification"] else None
+                    row["measurement"] = json.loads(row["measurement"]) if row["measurement"] else None
                     radio, name, address = row["radio"], row["name"].casefold(), row["address"]
                     field = "WIFI_ADDRESS" if radio == "WIFI" else "BLUETOOTH_ADDRESS"
                     row["rule_actions"] = {
@@ -751,6 +773,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urlsplit(self.path).path
         if not self.allows_public_team_request(path):
+            return
+        if path == "/api/sensor-admin":
+            self.sensor_request()
             return
         if path.startswith(("/api/team/v1/", "/api/team-admin/")):
             self.team_request(path, write=True)
@@ -794,6 +819,45 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": str(error)})
             return
         self.send_json(200 if result["duplicate"] else 201, result)
+
+    def sensor_request(self):
+        try:
+            team.admin(self.headers)
+            payload = {"action": "list"}
+            if self.command == "POST":
+                if self.headers.get_content_type() != "application/json":
+                    self.send_json(415, {"error": "Send JSON."})
+                    return
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 8192:
+                    self.send_json(413, {"error": "Sensor request exceeds the size limit."})
+                    return
+                self.connection.settimeout(5)
+                payload = json.loads(self.rfile.read(size))
+                if not isinstance(payload, dict):
+                    raise ValueError
+            action = payload.get("action")
+            with closing(sensors.connect(DATA)) as db:
+                if action == "list":
+                    result = sensors.list_sensors(db)
+                elif action == "save":
+                    result = sensors.save(db, payload)
+                elif action == "remove":
+                    sensors.remove(db, payload.get("id"))
+                    result = {"removed": True}
+                elif action in ("latest", "collect", "start", "pause", "archive"):
+                    result = sensors.collection_action(db, payload, action)
+                elif action in ("test", "scan", "cancel", "file"):
+                    result = sensors.run(db, payload, action)
+                else:
+                    raise sensors.SensorError("Unknown sensor action.")
+            self.send_json(200, result)
+        except team.TeamError as error:
+            self.send_json(error.status, {"error": str(error)})
+        except sensors.SensorError as error:
+            self.send_json(400, {"error": str(error)})
+        except (ValueError, TimeoutError):
+            self.send_json(400, {"error": "Invalid sensor request."})
 
     def team_request(self, path, write):
         try:

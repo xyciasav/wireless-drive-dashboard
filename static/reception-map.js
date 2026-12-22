@@ -5,7 +5,7 @@ function createReceptionMap(root, describeSpread, showOnLoad = true, transport =
   const showMuted = root.querySelector("[data-muted]");
   const summary = root.querySelector("[data-summary]");
   const labels = { FIRST_MATCH: "Watch match", RETURNED: "Signal returned", STRONGER: "Signal stronger" };
-  const sources = { GPS: "Satellite GPS", FUSED: "Android fused location", NETWORK: "Network location", PASSIVE: "Shared Android location" };
+  const sources = { GPS: "Satellite GPS", FUSED: "Android fused location", NETWORK: "Network location", PASSIVE: "Shared Android location", STATIONARY: "Configured receiver location" };
   let map;
   let tiles;
   let markers;
@@ -36,7 +36,7 @@ function createReceptionMap(root, describeSpread, showOnLoad = true, transport =
       point.reporter ? `Reported by ${point.reporter}` : "",
       new Date(point.time_ms).toLocaleString(),
       `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`,
-      [point.rssi === null ? "" : `${point.rssi} dBm`, sources[point.source], `Phone location accuracy ±${point.accuracy} m`]
+      [point.rssi === null ? "" : `${point.rssi} dBm`, sources[point.source], point.source === "STATIONARY" ? "" : `Phone location accuracy ±${point.accuracy} m`]
         .filter(Boolean).join(" · ")
     ].filter(Boolean)) {
       const line = document.createElement("p");
