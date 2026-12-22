@@ -5,6 +5,8 @@
   const actions = byId("sensor-actions");
   const message = byId("sensor-message");
   const overview = byId("sensor-overview");
+  const settings = byId("sensor-settings");
+  const settingsButton = byId("sensor-settings-button");
   let token = "";
   let sensors = [];
   let latest = null;
@@ -18,12 +20,18 @@
       overview.replaceChildren();
       if (!entries.length) make("p", "No sensors configured.", overview);
       for (const sensor of entries) {
-        const detail = [sensor.model, sensor.state, sensor.collection_status];
+        const detail = [sensor.collection_status];
         if (sensor.last_scan) detail.push(`Last scan ${new Date(sensor.last_scan).toLocaleString()}`);
-        if (sensor.observations != null) detail.push(`${sensor.observations} observation rows`);
-        const row = make("p", undefined, overview);
-        make("strong", sensor.name, row);
-        row.append(" · " + detail.filter(Boolean).join(" · "));
+        const row = make("article", undefined, overview);
+        row.className = "sensor-card";
+        const title = make("div", undefined, row);
+        title.className = "sensor-head";
+        make("strong", sensor.name, title);
+        const state = make("small", sensor.state, title);
+        state.className = sensor.state === "Connection verified" ? "sensor-state-ok" :
+          sensor.state === "Connection test failed" ? "sensor-state-error" : "";
+        if (sensor.model) make("small", sensor.model, row);
+        make("small", detail.filter(Boolean).join(" · "), row);
       }
     } catch {
       overview.textContent = "Sensor status is temporarily unavailable.";
@@ -44,24 +52,36 @@
     const result = report || {};
     const row = (key) => result.checks?.[key]?.rows?.[0] || {};
     const resource = row("resource");
-    const format = (value) => value ?? "Unavailable";
-    byId("sensor-summary").textContent = [
-      result.error || (result.last_connection ? "Last connection successful" : "Awaiting connection test"),
-      `Identity ${format(row("identity").name)}`, `Model ${format(row("firmware").model ?? resource["board-name"])}`,
-      `RouterOS ${format(resource.version)}`, `Firmware ${format(row("firmware")["current-firmware"])}`,
-      `Interfaces ${format(result.checks?.interfaces?.rows.map((item) => item.name).join(", "))}`,
-      `Uptime ${format(resource.uptime)}`, `Free storage ${format(resource["free-hdd-space"])}`,
-      `Free memory ${format(resource["free-memory"])}`, `CPU % ${format(resource["cpu-load"])}`,
-      `Last connection ${format(result.last_connection)}`, `Last scan ${format(result.last_scan)}`,
-      `Scan duration (ms) ${format(result.checks?.scan?.elapsed_ms)}`,
-      `Observation rows ${format(result.observations)}`, `Repeated rows ${format(result.repeated_rows)}`
-    ].join(" · ");
+    const summary = byId("sensor-summary");
+    summary.replaceChildren();
+    const localTime = (value) => value ? new Date(value).toLocaleString() : null;
+    const mib = (value) => value == null ? null : `${Math.round(Number(value) / 1048576)} MiB`;
+    for (const [label, value] of [
+      ["Connection", result.error || (result.last_connection ? "Verified" : "Awaiting test")],
+      ["RouterOS", resource.version], ["Firmware", row("firmware")["current-firmware"]],
+      ["Uptime", resource.uptime], ["Free storage", mib(resource["free-hdd-space"])],
+      ["Free memory", mib(resource["free-memory"])],
+      ["CPU", resource["cpu-load"] == null ? null : `${resource["cpu-load"]}%`],
+      ["Last connection", localTime(result.last_connection)], ["Last scan", localTime(result.last_scan)],
+      ["Scan replies", result.observations], ["Repeated replies", result.repeated_rows]
+    ]) {
+      if (value == null) continue;
+      const metric = make("div", undefined, summary);
+      make("dt", label, metric);
+      make("dd", String(value), metric);
+    }
     const panel = byId("sensor-report");
     panel.textContent = Object.keys(result).length ? JSON.stringify(result, null, 2) : "No diagnostics yet.";
     panel.className = "sensor-report";
   }
 
-  function selectSensor() {
+  function showSettings(open) {
+    settings.hidden = !open;
+    settingsButton.setAttribute("aria-expanded", String(open));
+    settingsButton.textContent = open ? "Hide settings" : "Edit settings";
+  }
+
+  async function selectSensor() {
     const sensor = sensors.find((item) => item.id === select.value);
     for (const field of form.elements) {
       if (field.type === "checkbox") field.checked = (sensor || defaults)[field.name] === true;
@@ -71,7 +91,14 @@
     actions.hidden = !sensor;
     show(sensor?.status);
     showLatest(null);
-    if (sensor) byId("sensor-summary").append(" · " + sensor.collection_status);
+    settingsButton.hidden = !sensor;
+    showSettings(!sensor);
+    if (!sensor) return;
+    byId("sensor-schedule-note").textContent = sensor.protocol === "api"
+      ? "Scheduled collection requires a verified API-SSL connection."
+      : `${sensor.collection_status} · Scan interval ${sensor.interval} seconds`;
+    const result = await call({ action: "latest", id: sensor.id });
+    if (select.value === sensor.id) showLatest(result);
   }
 
   function showLatest(result) {
@@ -80,16 +107,19 @@
       !latest?.capture?.readings.length || Boolean(latest.snapshot_id);
     const panel = byId("sensor-latest");
     panel.replaceChildren();
-    if (!result) return;
-    const capture = result.capture;
+    const capture = result?.capture;
     if (!capture) {
-      make("p", "No completed collection yet.", panel);
+      make("p", "Run a test scan to see nearby Wi‑Fi readings here.", panel);
       return;
     }
     const mode = capture.collection_mode === "manual-diagnostic" ? "Test scan" : "Collector scan";
-    make("p", `${capture.source_name} · ${mode} · ${capture.ended_at} · ${capture.readings.length} observations`, panel);
+    make("p", `${capture.readings.length} observations · ${mode} · ${new Date(capture.ended_at).toLocaleString()}`, panel);
     if (result.snapshot_id) make("p", `Archived as snapshot #${result.snapshot_id}. Refresh Snapshots to view it.`, panel);
-    const table = make("table", undefined, panel);
+    const wrap = make("div", undefined, panel);
+    wrap.className = "table-wrap";
+    wrap.tabIndex = 0;
+    wrap.setAttribute("aria-label", "Wi-Fi observations");
+    const table = make("table", undefined, wrap);
     const heading = make("tr", undefined, make("thead", undefined, table));
     for (const title of ["SSID", "BSSID", "Channel", "RSSI", "Noise", "SNR"]) make("th", title, heading);
     const body = make("tbody", undefined, table);
@@ -104,23 +134,29 @@
   async function refresh(id) {
     sensors = await call();
     select.replaceChildren(new Option("Add sensor", ""), ...sensors.map((item) => new Option(item.name, item.id)));
-    select.value = id || "";
-    selectSensor();
+    select.value = id === undefined ? sensors[0]?.id || "" : id;
+    await selectSensor();
   }
 
   async function work(task) {
     const controls = [...document.querySelectorAll("#sensors button")];
     controls.forEach((button) => { button.disabled = true; });
+    message.dataset.error = "false";
     message.textContent = "Working…";
     try {
       message.textContent = await task();
       await refreshOverview();
     } catch (error) {
+      message.dataset.error = "true";
       message.textContent = error.message;
     } finally {
       controls.forEach((button) => { button.disabled = false; });
       actions.querySelector('[data-action="archive"]').disabled =
         !latest?.capture?.readings.length || Boolean(latest.snapshot_id);
+      const sensor = sensors.find((item) => item.id === select.value);
+      for (const action of ["collect", "start"]) {
+        actions.querySelector(`[data-action="${action}"]`).disabled = sensor?.protocol !== "api-ssl";
+      }
     }
   }
 
@@ -131,11 +167,12 @@
     work(async () => {
       await refresh();
       byId("sensor-controls").hidden = false;
-      unlock.hidden = true;
-      return "Sensors unlocked for this page.";
+      byId("sensor-access").hidden = true;
+      return "";
     });
   });
-  select.addEventListener("change", selectSensor);
+  select.addEventListener("change", () => work(async () => { await selectSensor(); return ""; }));
+  settingsButton.addEventListener("click", () => showSettings(settings.hidden));
   form.elements.protocol.addEventListener("change", () => {
     if ([8728, 8729].includes(Number(form.elements.port.value))) {
       form.elements.port.value = form.elements.protocol.value === "api" ? 8728 : 8729;

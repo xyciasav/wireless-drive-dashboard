@@ -124,4 +124,36 @@ body.map-view main > :not(#map) { display: none; }
   #readings td:not(:first-child):not(:last-child)::before { content: attr(data-label); color: #b8c4d6; }
   #readings td:last-child { grid-column: 1 / -1; justify-content: flex-end; }
 }
- .sensor-report { max-height: 28rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sensor-report { max-height: 28rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#sensors { padding: clamp(16px, 3vw, 28px); }
+#sensors [hidden], #sensor-message:empty { display: none !important; }
+.sensor-head, .sensor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.sensor-head { justify-content: space-between; }
+#sensor-title { font-size: 1.45rem; }
+#sensors h3 { margin: 0; font-size: 1rem; }
+.sensor-overview, .sensor-grid, .sensor-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 12px; margin-top: 14px; }
+.sensor-card, .sensor-box { padding: 14px; border: 1px solid #354256; border-radius: 10px; background: #141b26; }
+.sensor-card small { display: block; margin-top: 5px; color: #b8c4d6; }
+.sensor-state-ok { color: #8ee0c4; }
+.sensor-state-error { color: #ffb2a9; }
+#sensor-access[open] { width: 100%; }
+#sensor-access summary { color: #a5c8ff; }
+#sensor-access form, .sensor-selector { margin-top: 12px; align-items: flex-end; }
+#sensors summary { cursor: pointer; font-weight: 650; }
+#sensor-message { padding: 11px 13px; margin-top: 14px; border: 1px solid #405473; border-radius: 8px; background: #1b293c; }
+#sensor-message[data-error="true"] { border-color: #834f4c; color: #ffb2a9; }
+.sensor-box { margin-top: 12px; }
+.sensor-metrics dt, #sensors label { color: #b8c4d6; font-size: .84rem; }
+.sensor-metrics dd { margin: 5px 0 0; overflow-wrap: anywhere; }
+#sensors label { display: grid; gap: 5px; min-width: 0; }
+#sensors input:not([type="checkbox"]), #sensors select, #sensors textarea { width: 100%; min-height: 38px; padding: 8px; background: #101722; border: 1px solid #46566d; border-radius: 7px; color: #edf1f8; font: inherit; }
+#sensors button { min-height: 38px; padding: 7px 12px; border: 1px solid #46566d; border-radius: 7px; background: #202a39; color: #e3ecfa; font: inherit; font-size: .86rem; font-weight: 600; cursor: pointer; }
+#sensors button:hover:not(:disabled) { border-color: #8bb6f4; }
+#sensors button.sensor-primary { color: #102b4b; background: #a5c8ff; border-color: #a5c8ff; }
+#sensors button:disabled { opacity: .52; cursor: default; }
+#sensors button.sensor-danger { color: #ffb2a9; margin-top: 14px; }
+#sensor-settings > label, #sensor-settings > button, .sensor-raw, #sensor-schedule-note, #sensor-latest > p { margin-top: 12px; }
+#sensor-settings label:has(input[type="checkbox"]) { display: flex; align-items: center; }
+#sensor-schedule-note { margin-bottom: 10px; font-size: .86rem; }
+#sensor-latest th:nth-last-child(-n+3), #sensor-latest td:nth-last-child(-n+3) { font-variant-numeric: tabular-nums; white-space: nowrap; }

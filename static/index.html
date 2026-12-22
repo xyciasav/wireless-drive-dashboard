@@ -222,17 +222,27 @@
       </div>
     </details>
   <section id="sensors" class="panel" aria-labelledby="sensor-title">
-  <h2 id="sensor-title">Sensors</h2>
-  <div id="sensor-overview" aria-live="polite"></div>
-  <form id="sensor-unlock">
-    <label>Dashboard admin token <input name="token" type="password" required autocomplete="off"></label>
-    <button>Manage sensors</button>
-  </form>
+  <div class="sensor-head">
+    <h2 id="sensor-title">Sensors</h2>
+    <details id="sensor-access">
+      <summary>Manage sensors</summary>
+      <form id="sensor-unlock" class="sensor-toolbar">
+        <label>Dashboard admin token <input name="token" type="password" required autocomplete="off"></label>
+        <button class="sensor-primary">Unlock controls</button>
+      </form>
+    </details>
+  </div>
+  <div id="sensor-overview" class="sensor-overview"></div>
   <p id="sensor-message" role="status"></p>
   <div id="sensor-controls" hidden>
-    <label>Saved sensor <select id="sensor-select"></select></label>
+    <div class="sensor-toolbar sensor-selector">
+      <label>Receiver <select id="sensor-select"></select></label>
+      <button id="sensor-settings-button" type="button" aria-controls="sensor-settings" aria-expanded="false">Edit settings</button>
+    </div>
     <form id="sensor-form">
-      <div class="filters">
+      <div id="sensor-settings" class="sensor-box" hidden>
+      <h3>Receiver settings</h3>
+      <div class="sensor-grid">
         <label>Display name <input name="name" maxlength="80" required></label>
         <label>Sensor type <select name="type"><option value="mikrotik">MikroTik RouterOS</option></select></label>
         <label>Host <input name="host" required></label>
@@ -247,27 +257,44 @@
         <label>Receiver longitude <input name="longitude" type="number" step="any" min="-180" max="180"></label>
       </div>
       <label>Notes <textarea name="notes" maxlength="500"></textarea></label>
-      <p>Scheduled collection starts only when you select Start or resume.</p>
       <label><input type="checkbox" name="archive"> Automatically archive future scans</label>
-      <button>Save sensor</button>
+      <button class="sensor-primary">Save sensor</button>
+      </div>
     </form>
-    <p>Diagnostics use the saved configuration.</p>
     <div id="sensor-actions">
+      <section class="sensor-box">
+        <div class="sensor-head">
+          <h3>Latest observations</h3>
+          <div class="sensor-toolbar">
+            <button type="button" data-action="latest">Refresh</button>
+            <button type="button" data-action="archive" disabled>Archive scan</button>
+            <button type="button" class="sensor-primary" data-action="scan">Run test scan</button>
+          </div>
+        </div>
+        <div id="sensor-latest"></div>
+      </section>
+      <details class="sensor-box">
+        <summary>Scheduled collection</summary>
+        <p id="sensor-schedule-note"></p>
+        <div class="sensor-toolbar">
+          <button type="button" data-action="collect">Collect once</button>
+          <button type="button" data-action="start">Start or resume</button>
+          <button type="button" data-action="pause">Pause</button>
+        </div>
+      </details>
+      <details class="sensor-box">
+      <summary>Connection and diagnostics</summary>
+      <dl id="sensor-summary" class="sensor-metrics"></dl>
+      <div class="sensor-toolbar">
       <button type="button" data-action="test">Test connection</button>
-      <button type="button" data-action="scan">Run test scan</button>
       <button type="button" data-action="cancel">Test cancellation</button>
-      <button type="button" data-action="remove">Remove sensor</button>
       <label>Existing fixture filename <input id="sensor-filename" placeholder="rf-v64924"></label>
       <button type="button" data-action="file">Test file retrieval</button>
-      <button type="button" data-action="collect">Collect once</button>
-      <button type="button" data-action="start">Start or resume</button>
-      <button type="button" data-action="pause">Pause collection</button>
-      <button type="button" data-action="latest">Latest observations</button>
-      <button type="button" data-action="archive" disabled>Archive latest scan</button>
+      </div>
+      <details class="sensor-raw"><summary>Raw RouterOS replies</summary><pre id="sensor-report"></pre></details>
+      <button class="sensor-danger" type="button" data-action="remove">Remove sensor</button>
+      </details>
     </div>
-    <p id="sensor-summary"></p>
-    <div id="sensor-latest" class="table-wrap"></div>
-    <details><summary>View diagnostics</summary><pre id="sensor-report"></pre></details>
   </div>
 </section>
 </main>
