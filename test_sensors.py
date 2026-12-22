@@ -42,6 +42,20 @@ class SensorTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(sensors.SensorError):
                 sensors.settings(dict(self.config, **changes))
 
+    def test_successful_bench_scan_creates_an_unarchived_preview(self):
+        report = {"checks": {"scan": {"terminal": "!done", "elapsed_ms": 5000, "rows": [
+            {"address": "12:34:56:78:9a:bc", "ssid": "Bench", "sig": "-60"}
+        ]}}}
+        with tempfile.TemporaryDirectory() as directory, closing(sensors.connect(Path(directory))) as db:
+            saved = sensors.save(db, dict(self.config, archive=True))
+            with (patch.object(sensors, "diagnose", return_value=report),
+                  patch.object(sensors, "LAST_START", -100), patch.object(sensors, "NEXT_START", 0)):
+                result = sensors.run(db, saved, "scan")
+            capture = sensors.collection_action(db, saved, "latest")["capture"]
+            self.assertEqual(capture["id"], result["capture_id"])
+            self.assertEqual(capture["collection_mode"], "manual-diagnostic")
+            self.assertEqual(db.execute("SELECT pending FROM sensor_captures").fetchone()[0], 0)
+
     def test_api_preserves_blank_and_long_ssids_and_reports_tagged_terminal(self):
         client, peer = socket.socketpair()
         with client, peer:

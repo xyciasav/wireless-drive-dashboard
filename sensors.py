@@ -348,6 +348,7 @@ def run(db, payload, action):
         previous = json.loads(row["status"])
         config = json.loads(row["settings"])
         claim = lease(db, config)
+        started = time.time()
         try:
             report = diagnose(config, password, action, payload.get("filename"))
         except ssl.SSLError:
@@ -363,8 +364,15 @@ def run(db, payload, action):
             if key in previous:
                 report.setdefault(key, previous[key])
         with db:
-            db.execute("UPDATE sensors SET status=? WHERE id=? AND settings=? AND secret=?",
-                       (json.dumps(report), row["id"], row["settings"], row["secret"]))
+            updated = db.execute("UPDATE sensors SET status=? WHERE id=? AND settings=? AND secret=?",
+                                 (json.dumps(report), row["id"], row["settings"], row["secret"]))
+            if updated.rowcount and action == "scan" and "scan" in report.get("checks", {}) and not report.get("error"):
+                scan = report["checks"]["scan"]
+                if scan.get("terminal") == "!done" and not scan.get("error"):
+                    ended = time.time()
+                    capture = scan_capture(row["id"], config, report, started, ended, "manual-diagnostic")
+                    store_capture(db, capture, ended)
+                    report["capture_id"] = capture["id"]
         return report
     finally:
         LOCK.release()
@@ -397,13 +405,6 @@ def collection_action(db, payload, action):
             WHERE sensor_id=? ORDER BY captured DESC LIMIT 1""", (sensor_id,)).fetchone()
         return {"capture": json.loads(capture["payload"]) if capture else None,
                 "snapshot_id": capture["snapshot_id"] if capture else None}
-    if action == "archive":
-        with db:
-            result = db.execute("""UPDATE sensor_captures SET pending=1
-                WHERE id=? AND sensor_id=? AND snapshot_id IS NULL""", (payload.get("capture_id"), sensor_id))
-        if not result.rowcount:
-            raise SensorError("This capture is unavailable or already archived.")
-        return {"queued": True}
     if action in {"start", "collect"} and config["protocol"] != "api-ssl":
         raise SensorError("Regular collection requires certificate-validated API-SSL. The plaintext API is for bench diagnostics.")
     with db:
@@ -425,3 +426,60 @@ def remove(db, sensor_id):
         db.execute("DELETE FROM sensor_captures WHERE sensor_id=?", (sensor_id,))
         db.execute("DELETE FROM sensor_jobs WHERE sensor_id=?", (sensor_id,))
         db.execute("DELETE FROM sensors WHERE id=?", (sensor_id,))
+
+
+def normalize_address(value):
+    value = value.strip().lower().replace("-", ":")
+    return value if re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", value) and value not in {
+        "00:00:00:00:00:00", "02:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"
+    } else ""
+
+
+def summarize(rows):
+    grouped = {}
+    for row in rows:
+        address = normalize_address(row.get("address", ""))
+        if not address:
+            continue
+        match = re.match(r"^(\d{4})/(\d+(?:-[CeE]+)?)/", row.get("channel", ""))
+        frequency = int(match[1]) if match else None
+        key = (address, frequency if frequency is not None else row.get("channel", ""))
+        previous = grouped.get(key)
+        entry = {**row, "address": address, "frequency_mhz": frequency,
+                 "channel_width_label": match[2] if match else None,
+                 "reply_count": 1 if previous is None else previous["reply_count"] + 1}
+        if previous and not entry.get("ssid"):
+            entry["ssid"] = previous.get("ssid", "")
+        grouped[key] = entry
+    return list(grouped.values())
+
+
+
+def preview_limit():
+    return min(100, max(1, int(os.environ.get("SENSOR_PREVIEW_LIMIT", "5"))))
+
+
+def scan_capture(sensor_id, config, report, started, ended, collection_mode):
+    scan = report["checks"]["scan"]
+    firmware = report["checks"].get("firmware", {}).get("rows", [])
+    return {
+        "id": str(uuid.uuid4()), "sensor_id": sensor_id, "source_name": config["name"],
+        "sensor_type": config["type"], "interface": config["interface"],
+        "firmware": firmware[0].get("current-firmware") if firmware else None,
+        "mode": "wifi-scan", "collection_mode": collection_mode,
+        "started_at": datetime.fromtimestamp(started, timezone.utc).isoformat(),
+        "ended_at": datetime.fromtimestamp(ended, timezone.utc).isoformat(),
+        "capture_end_ms": round(ended * 1000), "scan_duration_ms": scan["elapsed_ms"],
+        "timestamp_source": "collector", "status": "complete",
+        "receiver_location": [config["latitude"], config["longitude"]] if config["latitude"] is not None else None,
+        "readings": summarize(scan["rows"]),
+    }
+
+
+def store_capture(db, capture, ended, pending=False):
+    sensor_id = capture["sensor_id"]
+    db.execute("INSERT INTO sensor_captures VALUES (?, ?, ?, ?, ?, NULL)",
+               (capture["id"], sensor_id, ended, json.dumps(capture), pending))
+    db.execute("""DELETE FROM sensor_captures WHERE sensor_id=? AND pending=0 AND id NOT IN
+        (SELECT id FROM sensor_captures WHERE sensor_id=? ORDER BY captured DESC LIMIT ?)""",
+               (sensor_id, sensor_id, preview_limit()))

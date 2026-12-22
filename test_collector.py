@@ -36,7 +36,8 @@ class CollectorTests(unittest.TestCase):
                     diagnose.assert_called_once()
                 preview = sensors.collection_action(db, sensor, "latest")
                 self.assertIsNone(preview["snapshot_id"])
-                sensors.collection_action(db, {**sensor, "capture_id": preview["capture"]["id"]}, "archive")
+                with db:
+                    db.execute("UPDATE sensor_captures SET pending=1 WHERE id=?", (preview["capture"]["id"],))
                 collector.tick(db)
                 self.assertIsNotNone(sensors.collection_action(db, sensor, "latest")["snapshot_id"])
                 sensors.collection_action(db, sensor, "start")
@@ -45,19 +46,20 @@ class CollectorTests(unittest.TestCase):
 
     def test_summary_archive_retries_and_legacy_import(self):
         addr = "12:34:56:78:9a:bc"
-        rows = collector.summarize([
+        rows = sensors.summarize([
             {"address": addr, "channel": "2412/20/g", "ssid": "Long network name", "sig": "-70"},
             {"address": addr, "channel": "2412/20/gn", "ssid": "", "sig": "-63", "nf": "-95", "snr": "32"},
         ])
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["ssid"], rows[0]["sig"], rows[0]["reply_count"]), ("Long network name", "-63", 2))
         capture = {"id": "one", "sensor_id": "A", "source_name": "Bench", "ended_at": "2026-01-01T00:00:00+00:00",
+                   "timestamp_source": "collector",
                    "capture_end_ms": 1767225600000, "receiver_location": None, "readings": rows}
         with tempfile.TemporaryDirectory() as directory, patch.object(server, "DATA", Path(directory)):
             server.initialize()
             server.initialize()
-            self.assertEqual(collector.archive_capture(capture), collector.archive_capture(capture))
-            collector.archive_capture(dict(capture, id="two", sensor_id="B"))
+            self.assertEqual(server.archive_sensor_capture(capture), server.archive_sensor_capture(capture))
+            server.archive_sensor_capture(dict(capture, id="two", sensor_id="B"))
             with closing(server.connect()) as db:
                 payload = io.StringIO()
                 writer = csv.writer(payload)

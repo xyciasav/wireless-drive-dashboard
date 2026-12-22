@@ -86,7 +86,8 @@
       make("p", "No completed collection yet.", panel);
       return;
     }
-    make("p", `${capture.source_name} · ${capture.ended_at} · ${capture.readings.length} observations`, panel);
+    const mode = capture.collection_mode === "manual-diagnostic" ? "Test scan" : "Collector scan";
+    make("p", `${capture.source_name} · ${mode} · ${capture.ended_at} · ${capture.readings.length} observations`, panel);
     if (result.snapshot_id) make("p", `Archived as snapshot #${result.snapshot_id}. Refresh Snapshots to view it.`, panel);
     const table = make("table", undefined, panel);
     const heading = make("tr", undefined, make("thead", undefined, table));
@@ -173,13 +174,21 @@
         showLatest(result);
         return "Latest collection loaded.";
       }
-      if (["collect", "start", "pause", "archive"].includes(action)) {
-        if (action !== "archive") await refresh(id);
+      if (action === "archive") {
+        if (select.value === id) showLatest(await call({ action: "latest", id }));
+        return `Saved to Snapshots as #${result.snapshot_id}.`;
+      }
+      if (["collect", "start", "pause"].includes(action)) {
+        await refresh(id);
         return action === "pause" ? "Scheduled collection paused." : "Request saved for the collector.";
       }
       const sensor = sensors.find((item) => item.id === id);
       if (sensor) sensor.status = result;
       if (select.value === id) show(result);
+      if (select.value === id && result.capture_id) {
+        showLatest(await call({ action: "latest", id }));
+        return "Test scan complete. The readings are ready to review or archive.";
+      }
       return result.error || "Diagnostic complete. Open View diagnostics for the replies.";
     });
   });

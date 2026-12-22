@@ -155,11 +155,7 @@ def initialize():
         db.executescript(team.SCHEMA)
 
 
-def normalize_address(value):
-    value = value.strip().lower().replace("-", ":")
-    return value if re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", value) and value not in {
-        "00:00:00:00:00:00", "02:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"
-    } else ""
+normalize_address = sensors.normalize_address
 
 
 class WiGLEError(Exception):
@@ -468,6 +464,31 @@ def write_snapshot(db, filename, digest, captured_at, time_source, rows, locatio
                        ((snapshot_id, *point) for point in locations))
         triaged = apply_triage_rules(db, snapshot_id)
     return {"id": snapshot_id, "duplicate": False, "triaged": triaged}
+
+
+def numeric(value):
+    try:
+        number = int(value)
+    except (ValueError, TypeError):
+        return None
+    return number if -200 <= number <= 200 else None
+
+
+def archive_sensor_capture(capture):
+    readings, locations = [], []
+    for index, observation in enumerate(capture["readings"], 1):
+        name = observation.get("ssid", "")
+        rssi = numeric(observation.get("sig"))
+        readings.append(("WIFI", rssi, 0, 1, name, name.casefold(), "", observation["address"],
+                         "", "", int("ssid" in observation), index, ""))
+        if capture["receiver_location"] is not None:
+            lat, lon = capture["receiver_location"]
+            locations.append((index, capture["capture_end_ms"], lat, lon, 0, rssi, None, "STATIONARY"))
+    metadata = {key: value for key, value in capture.items() if key != "readings"}
+    with closing(connect()) as db:
+        return write_snapshot(db, capture["source_name"] + " · Wi-Fi scan", "sensor:" + capture["id"],
+                                     capture["ended_at"], capture["timestamp_source"], readings, locations, metadata,
+                                     capture["readings"])["id"]
 
 
 def signal_type(name, hint):
@@ -849,7 +870,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 elif action == "remove":
                     sensors.remove(db, payload.get("id"))
                     result = {"removed": True}
-                elif action in ("latest", "collect", "start", "pause", "archive"):
+                elif action == "archive":
+                    sensor_id = sensors.get(db, payload.get("id"))["id"]
+                    capture = db.execute("SELECT * FROM sensor_captures WHERE sensor_id=? AND id=?",
+                                         (sensor_id, payload.get("capture_id"))).fetchone()
+                    if capture is None:
+                        raise sensors.SensorError("This capture is unavailable.")
+                    details = json.loads(capture["payload"])
+                    if not details["readings"]:
+                        raise sensors.SensorError("This capture contains no observations.")
+                    snapshot_id = capture["snapshot_id"] or archive_sensor_capture(details)
+                    with db:
+                        db.execute("UPDATE sensor_captures SET pending=0, snapshot_id=? WHERE id=?",
+                                   (snapshot_id, capture["id"]))
+                    result = {"snapshot_id": snapshot_id}
+                elif action in ("latest", "collect", "start", "pause"):
                     result = sensors.collection_action(db, payload, action)
                 elif action in ("test", "scan", "cancel", "file"):
                     result = sensors.run(db, payload, action)
