@@ -17,7 +17,7 @@ p, .note { color: #b8c4d6; }
 #files, #phone-rules-file { position: absolute; width: 1px; height: 1px; opacity: 0; }
 #upload:focus-within .button { outline: 2px solid white; outline-offset: 3px; }
 #import-status { max-width: 360px; }
-.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr)); gap: 12px; }
 .panel, .metrics article { border: 1px solid #2b374a; background: #191f2a; border-radius: 15px; padding: 16px; min-width: 0; }
 .metrics span { display: block; color: #b8c4d6; font-size: .83rem; }
 .metrics strong { display: block; margin-top: 6px; font-size: clamp(1.45rem, 4vw, 2.15rem); font-variant-numeric: tabular-nums; }

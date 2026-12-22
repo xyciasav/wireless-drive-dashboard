@@ -402,13 +402,24 @@ async function saveBulk(state) {
 function report(error) { byId("import-status").textContent = error.message; }
 
 async function refresh(preferred) {
-  snapshots = await request("/api/snapshots");
-  archiveReception.load({ scope: "archive" });
+  const [items, stats] = await Promise.all([request("/api/snapshots"), request("/api/archive-stats")]);
+  snapshots = items;
+  const receiver = byId("archive-map-sensor");
+  const previous = receiver.value;
+  const sources = new Map(snapshots.map((item) => [
+    item.sensor_id || (item.source_name === "Android export" ? "android" : "legacy"),
+    item.source_name || "Earlier imports"
+  ]));
+  receiver.replaceChildren(new Option("All receivers", ""), ...Array.from(sources, ([key, label]) => new Option(label, key)));
+  receiver.value = sources.has(previous) ? previous : "";
+  archiveReception.load({ scope: "archive", sensor: receiver.value });
   for (const [id, value] of [
     ["snapshot-count", snapshots.length],
-    ["row-count", snapshots.reduce((sum, item) => sum + item.total, 0)],
-    ["hint-count", snapshots.reduce((sum, item) => sum + item.hints, 0)]
+    ["row-count", stats.observations], ["address-count", stats.addresses], ["sample-count", stats.samples]
   ]) byId(id).textContent = number(value);
+  const coverage = stats.observations ? Math.round(100 * stats.classified / stats.observations) : 0;
+  byId("archive-coverage").textContent = `${number(stats.classified)} classified (${coverage}%) · ${number(stats.observations - stats.classified)} unknown · ${number(stats.address_missing)} rows without a usable address`;
+  byId("archive-visibility").textContent = `At export · ${number(stats.visible)} visible · ${number(stats.hidden)} hidden · ${number(stats.followed_hidden)} followed but hidden · ${number(stats.visibility_unknown)} without visibility metadata`;
   const snapshot = snapshots.find((item) => item.id === preferred) || snapshots[0];
   if (snapshot) await selectSnapshot(snapshot);
   else if (byId("inventory").open) await loadNames();
@@ -442,6 +453,7 @@ byId("files").addEventListener("change", async (event) => {
   refresh(latest).catch(report);
 });
 byId("snapshot-search").addEventListener("input", renderSnapshots);
+byId("archive-map-sensor").addEventListener("change", (event) => archiveReception.load({ scope: "archive", sensor: event.target.value }));
 for (const id of ["reading-radio", "reading-type", "reading-category", "reading-confidence", "reading-rule", "reading-sort"]) {
   byId(id).addEventListener("change", () => { page = 0; renderReadings(); });
 }
@@ -650,6 +662,8 @@ function showReading(row, open = false) {
     ["Device type", row.type], ["Equipment hint", row.hint],
     ["Manufacturer", row.classification?.manufacturer], ["Category", row.classification?.category],
     ["Subcategory", row.classification?.subcategory], ["Confidence", row.classification?.confidence],
+    ["Visibility at export", [row.export_visibility, row.export_visibility_reason].filter(Boolean).join(" · ")],
+    ["Followed at export", row.export_followed === "true" ? "Yes" : row.export_followed === "false" ? "No" : ""],
     ["Matched rule", row.classification ? `${row.classification.rule} · ${row.classification.source}` : ""]
   ]) {
     if (!value) continue;

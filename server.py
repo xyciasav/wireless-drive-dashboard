@@ -141,6 +141,9 @@ def initialize():
             columns = {row["name"] for row in db.execute("PRAGMA table_info(readings)")}
             if "measurement" not in columns:
                 db.execute("ALTER TABLE readings ADD COLUMN measurement TEXT")
+            for column in ("export_visibility", "export_followed", "export_visibility_reason"):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE readings ADD COLUMN {column} TEXT")
             for column in ("address", "company_ids", "service_ids", "classification"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE readings ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
@@ -393,6 +396,8 @@ def load_csv(payload):
         raise ValueError("Choose a Wireless Awareness CSV snapshot.")
     rows = []
     locations = []
+    decisions = []
+    android = True
     for number, row in enumerate(reader, 2):
         try:
             radio = row["radio"].strip().upper()
@@ -417,9 +422,15 @@ def load_csv(payload):
         service_ids = (row.get("ble_service_ids") or "").strip().casefold()
         rows.append((radio, rssi, age, samples, name, name.casefold(), hint, address, company_ids, service_ids,
                      int(row.get("broadcast_name") is not None), index, classification))
+        visibility = row.get("visibility_status")
+        followed = row.get("follow_status")
+        decisions.append((visibility if visibility in ("Visible", "Hidden") else None,
+                          followed if followed in ("true", "false") else None,
+                          (row.get("visibility_reason") or "")[:240] or None))
+        android = android and row.get("observation_source") == "android"
     if not rows:
         raise ValueError("The CSV contains no readings.")
-    return rows, locations
+    return rows, locations, decisions, android
 
 
 def capture_time(filename):
@@ -433,13 +444,14 @@ def capture_time(filename):
 
 
 def import_snapshot(db, filename, payload):
-    rows, locations = load_csv(payload)
+    rows, locations, decisions, android = load_csv(payload)
     captured_at, time_source = capture_time(filename)
     digest = hashlib.sha256(payload).hexdigest()
-    return write_snapshot(db, filename, digest, captured_at, time_source, rows, locations)
+    capture = {"sensor_id": None, "source_name": "Android export", "source_type": "android"} if android else None
+    return write_snapshot(db, filename, digest, captured_at, time_source, rows, locations, capture, decisions=decisions)
 
 
-def write_snapshot(db, filename, digest, captured_at, time_source, rows, locations, capture=None, measurements=()):
+def write_snapshot(db, filename, digest, captured_at, time_source, rows, locations, capture=None, measurements=(), decisions=()):
     with db:
         cursor = db.execute(
             """INSERT OR IGNORE INTO snapshots(digest, filename, captured_at, time_source, sensor_id, source_name, capture_metadata)
@@ -449,6 +461,12 @@ def write_snapshot(db, filename, digest, captured_at, time_source, rows, locatio
         )
         if cursor.rowcount == 0:
             existing = db.execute("SELECT id FROM snapshots WHERE digest = ?", (digest,)).fetchone()
+            if decisions:
+                db.executemany("""UPDATE readings SET export_visibility=COALESCE(export_visibility, ?),
+                                   export_followed=COALESCE(export_followed, ?),
+                                   export_visibility_reason=COALESCE(export_visibility_reason, ?)
+                                   WHERE snapshot_id=? AND reading_index=?""",
+                               ((*row, existing["id"], index) for index, row in enumerate(decisions, 1)))
             return {"id": existing["id"], "duplicate": True}
         snapshot_id = cursor.lastrowid
         db.executemany("""INSERT INTO readings
@@ -459,6 +477,10 @@ def write_snapshot(db, filename, digest, captured_at, time_source, rows, locatio
         if measurements:
             db.executemany("UPDATE readings SET measurement=? WHERE snapshot_id=? AND reading_index=?",
                            ((json.dumps(row), snapshot_id, index) for index, row in enumerate(measurements, 1)))
+        if decisions:
+            db.executemany("""UPDATE readings SET export_visibility=?, export_followed=?, export_visibility_reason=?
+                               WHERE snapshot_id=? AND reading_index=?""",
+                           ((*row, snapshot_id, index) for index, row in enumerate(decisions, 1)))
         db.executemany("""INSERT INTO reception_points(snapshot_id, reading_index, time_ms, latitude, longitude, accuracy, rssi, event, source)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        ((snapshot_id, *point) for point in locations))
@@ -618,6 +640,14 @@ def reception_map(db, params):
     else:
         raise ValueError("Select a snapshot, name, or address.")
     register_phone_rule_matcher(db)
+    sensor_id = params.get("sensor", [""])[0]
+    if sensor_id == "legacy":
+        where += " AND s.sensor_id IS NULL AND s.source_name IS NULL"
+    elif sensor_id == "android":
+        where += " AND s.sensor_id IS NULL AND s.source_name = 'Android export'"
+    elif sensor_id:
+        where += " AND s.sensor_id = ?"
+        values.append(sensor_id)
     if params.get("kind", [""])[0] == "beeps":
         where += " AND p.event IS NOT NULL"
     if params.get("muted", [""])[0] != "1":
@@ -627,15 +657,32 @@ def reception_map(db, params):
              if archive else "")
     rows = db.execute(f"""
         SELECT p.snapshot_id, p.time_ms, p.latitude, p.longitude, p.accuracy, p.rssi, p.event, p.source,
-               r.radio, r.name, r.address
+               r.radio, r.name, r.address, s.sensor_id, s.source_name
         FROM reception_points p JOIN readings r
              ON r.snapshot_id = p.snapshot_id AND r.reading_index = p.reading_index
+        JOIN snapshots s ON s.id = p.snapshot_id
         WHERE {where}
         ORDER BY {order}p.time_ms DESC, p.rowid DESC
         LIMIT ?
     """, (*values, MAP_POINT_LIMIT + 1)).fetchall()
     return {"points": sorted((dict(row) for row in rows[:MAP_POINT_LIMIT]), key=lambda row: row["time_ms"]),
             "limited": len(rows) > MAP_POINT_LIMIT}
+
+
+def archive_stats(db):
+    return dict(db.execute("""
+        SELECT COUNT(*) AS observations, COALESCE(SUM(samples), 0) AS samples,
+               COUNT(DISTINCT CASE WHEN address <> '' THEN radio || ':' || address END) AS addresses,
+               COUNT(CASE WHEN address = '' THEN 1 END) AS address_missing,
+               COUNT(CASE WHEN classification <> '' AND
+                    lower(COALESCE(json_extract(classification, '$.confidence'), 'unknown')) <> 'unknown'
+                    THEN 1 END) AS classified,
+               COUNT(CASE WHEN export_visibility = 'Visible' THEN 1 END) AS visible,
+               COUNT(CASE WHEN export_visibility = 'Hidden' THEN 1 END) AS hidden,
+               COUNT(CASE WHEN export_visibility IS NULL THEN 1 END) AS visibility_unknown,
+               COUNT(CASE WHEN export_visibility = 'Hidden' AND export_followed = 'true' THEN 1 END) AS followed_hidden
+        FROM readings
+    """).fetchone())
 
 
 def write_archive(db, destination):
@@ -709,6 +756,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_data(200, mime, (ROOT / "static" / filename).read_bytes())
             return
         with closing(connect()) as db:
+            if url.path == "/api/archive-stats":
+                self.send_json(200, archive_stats(db))
+                return
             if url.path == "/api/archive.zip":
                 with tempfile.TemporaryDirectory(dir=DATA) as directory:
                     export = write_archive(db, Path(directory))
@@ -733,6 +783,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 register_phone_rule_matcher(db)
                 rows = db.execute("""
                     SELECT radio, rssi, age, samples, name, hint, address, classification, measurement,
+                           export_visibility, export_followed, export_visibility_reason,
                            phone_state(radio, name, name_key, name_exported,
                                        address, company_ids, service_ids) AS phone_state
                     FROM readings WHERE snapshot_id = ?

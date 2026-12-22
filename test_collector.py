@@ -54,12 +54,12 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual((rows[0]["ssid"], rows[0]["sig"], rows[0]["reply_count"]), ("Long network name", "-63", 2))
         capture = {"id": "one", "sensor_id": "A", "source_name": "Bench", "ended_at": "2026-01-01T00:00:00+00:00",
                    "timestamp_source": "collector",
-                   "capture_end_ms": 1767225600000, "receiver_location": None, "readings": rows}
+                   "capture_end_ms": 1767225600000, "receiver_location": [45, -122], "readings": rows}
         with tempfile.TemporaryDirectory() as directory, patch.object(server, "DATA", Path(directory)):
             server.initialize()
             server.initialize()
             self.assertEqual(server.archive_sensor_capture(capture), server.archive_sensor_capture(capture))
-            server.archive_sensor_capture(dict(capture, id="two", sensor_id="B"))
+            server.archive_sensor_capture(dict(capture, id="two", sensor_id="B", receiver_location=[46, -123]))
             with closing(server.connect()) as db:
                 payload = io.StringIO()
                 writer = csv.writer(payload)
@@ -68,6 +68,10 @@ class CollectorTests(unittest.TestCase):
                 server.import_snapshot(db, "legacy.csv", payload.getvalue().encode())
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0], 3)
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM readings WHERE address=?", (addr,)).fetchone()[0], 2)
+                stats = server.archive_stats(db)
+                self.assertEqual((stats["observations"], stats["addresses"], stats["samples"]), (3, 1, 3))
+                points = server.reception_map(db, {"scope": ["archive"], "sensor": ["B"]})["points"]
+                self.assertEqual([(point["sensor_id"], point["latitude"]) for point in points], [("B", 46)])
                 self.assertTrue(server.write_archive(db, Path(directory)).is_file())
             with closing(sensors.connect(Path(directory))) as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM sensor_jobs").fetchone()[0], 0)

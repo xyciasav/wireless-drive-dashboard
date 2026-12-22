@@ -34,7 +34,13 @@
     <section class="metrics" aria-label="Archive totals">
       <article><span>Snapshots</span><strong id="snapshot-count">0</strong></article>
       <article><span>Observation rows</span><strong id="row-count">0</strong></article>
-      <article><span>Equipment hints</span><strong id="hint-count">0</strong></article>
+      <article><span>Unique radio addresses</span><strong id="address-count">0</strong></article>
+      <article><span>Reported samples</span><strong id="sample-count">0</strong></article>
+    </section>
+    <section class="panel" aria-label="Archive coverage">
+      <h2>Classification and visibility</h2>
+      <p class="note" id="archive-coverage"></p>
+      <p class="note" id="archive-visibility"></p>
     </section>
     <details class="panel timeline-panel">
       <summary>Archive activity</summary>
@@ -87,9 +93,10 @@
     </div>
     <section class="panel archive-map-panel" id="map" aria-labelledby="archive-map-title" hidden>
       <div class="section-head"><h2 id="archive-map-title">Drive map</h2></div>
-      <p class="note">Phone reception locations from all uploaded snapshots. Blue marks sightings and orange marks watch beeps.</p>
+      <p class="note">Reception points show where the receiver was. Blue marks sightings and orange marks watch beeps.</p>
       <div class="filters">
         <label>Show <select data-kind><option value="all">Sightings and beeps</option><option value="beeps">Watch beeps</option></select></label>
+        <label>Receiver <select id="archive-map-sensor"><option value="">All receivers</option></select></label>
         <label><input type="checkbox" data-basemap> Load OpenStreetMap tiles</label>
         <label><input type="checkbox" data-muted> Show muted readings</label>
       </div>

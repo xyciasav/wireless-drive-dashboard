@@ -34,6 +34,7 @@ function createReceptionMap(root, describeSpread, showOnLoad = true, transport =
       labels[point.event] || "Sighting",
       [point.name || "Unnamed or redacted", point.radio, point.address].filter(Boolean).join(" · "),
       point.reporter ? `Reported by ${point.reporter}` : "",
+      point.source_name ? `Receiver ${point.source_name}` : "",
       new Date(point.time_ms).toLocaleString(),
       `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`,
       [point.rssi === null ? "" : `${point.rssi} dBm`, sources[point.source], point.source === "STATIONARY" ? "" : `Phone location accuracy ±${point.accuracy} m`]
