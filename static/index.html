@@ -11,12 +11,13 @@
   <script src="/app.js" defer></script>
   <script src="/team.js" defer></script>
   <script src="/sensors.js" defer></script>
+  <script src="/compare.js" defer></script>
 </head>
 <body>
   <header>
     <div class="shell masthead">
       <span class="mark" aria-hidden="true">◉</span><span>Wireless Awareness</span>
-      <nav aria-label="Dashboard sections"><a href="#workspace">Snapshots</a><a href="#map">Map</a><a href="#team">Shared Drive</a><a href="#sensors">Sensors</a><a href="#rule-center">Rules</a><a href="#inventory">Compare uploads</a></nav>
+      <nav aria-label="Dashboard sections"><a href="#workspace">Snapshots</a><a href="#visual-compare">Visual comparison</a><a href="#map">Map</a><a href="#team">Shared Drive</a><a href="#sensors">Sensors</a><a href="#rule-center">Rules</a><a href="#inventory">Compare uploads</a></nav>
     </div>
   </header>
   <main class="shell">
@@ -51,6 +52,15 @@
       <div class="section-head"><h2>Observations by snapshot</h2><div class="legend"><span class="wifi">Wi-Fi</span><span class="ble">Bluetooth LE</span><span class="classic">Classic</span></div></div>
       <canvas id="timeline" role="img" aria-label="Stacked radio counts for up to 18 recent snapshots"></canvas>
       <p class="note">Each bar is one export. The same reading can appear in more than one export.</p>
+    </details>
+    <details class="panel" id="visual-compare">
+      <summary>Compare snapshots visually</summary>
+      <div class="filters compare-controls">
+        <label>Snapshot A <select id="compare-left"></select></label>
+        <label>Snapshot B <select id="compare-right"></select></label>
+      </div>
+      <p class="note" id="compare-status" role="status"></p>
+      <div id="compare-results" hidden></div>
     </details>
     <div class="workspace" id="workspace">
       <section class="panel snapshots">

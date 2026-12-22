@@ -47,6 +47,7 @@ ASSETS = {
     "/reception-map.js": ("reception-map.js", "text/javascript; charset=utf-8"),
     "/team.js": ("team.js", "text/javascript; charset=utf-8"),
     "/sensors.js": ("sensors.js", "text/javascript; charset=utf-8"),
+    "/compare.js": ("compare.js", "text/javascript; charset=utf-8"),
     "/leaflet.js": ("leaflet/leaflet.js", "text/javascript; charset=utf-8"),
     "/leaflet.css": ("leaflet/leaflet.css", "text/css; charset=utf-8"),
 }
@@ -691,6 +692,52 @@ def reception_map(db, params):
             "limited": len(rows) > MAP_POINT_LIMIT}
 
 
+def compare_snapshots(db, left_id, right_id):
+    def summarize(snapshot_id):
+        snapshot = db.execute("""SELECT id, filename, captured_at, source_name FROM snapshots WHERE id=?""",
+                              (snapshot_id,)).fetchone()
+        if snapshot is None:
+            raise ValueError("A selected snapshot is unavailable.")
+        totals = {"observations": 0, "without_address": 0, "samples": 0, "radios": {}, "categories": {}}
+        signals = {}
+        for row in db.execute("""SELECT radio, address, rssi, name, samples, classification
+                                FROM readings WHERE snapshot_id=?""", (snapshot_id,)):
+            totals["observations"] += 1
+            totals["samples"] += row["samples"]
+            radios = totals["radios"]
+            radios[row["radio"]] = radios.get(row["radio"], 0) + 1
+            classification = json.loads(row["classification"]) if row["classification"] else {}
+            confidence = (classification.get("confidence") or "").lower()
+            category = classification.get("category") if confidence not in {"", "unknown"} else None
+            category = category or "Unknown"
+            categories = totals["categories"]
+            categories[category] = categories.get(category, 0) + 1
+            if not row["address"]:
+                totals["without_address"] += 1
+                continue
+            key = (row["radio"], row["address"])
+            previous = signals.get(key)
+            if previous is None or (row["rssi"] is not None and
+                                    (previous["rssi"] is None or row["rssi"] > previous["rssi"])):
+                signals[key] = dict(row)
+        totals["addresses"] = len(signals)
+        totals["location_points"] = db.execute("SELECT COUNT(*) FROM reception_points WHERE snapshot_id=?",
+                                              (snapshot_id,)).fetchone()[0]
+        return {"snapshot": dict(snapshot), **totals}, signals
+
+    left, left_signals = summarize(left_id)
+    right, right_signals = summarize(right_id)
+    common = left_signals.keys() & right_signals.keys()
+    rows = [{
+        "radio": key[0], "address": key[1],
+        "left_name": left_signals[key]["name"], "right_name": right_signals[key]["name"],
+        "left_rssi": left_signals[key]["rssi"], "right_rssi": right_signals[key]["rssi"],
+    } for key in common]
+    rows.sort(key=lambda row: (-max(value for value in [row["left_rssi"], row["right_rssi"], -201]
+                                    if value is not None), row["radio"], row["address"]))
+    return {"left": left, "right": right, "overlap": len(common), "strongest_shared": rows[:40]}
+
+
 def archive_stats(db):
     return dict(db.execute("""
         SELECT COUNT(*) AS observations, COALESCE(SUM(samples), 0) AS samples,
@@ -780,6 +827,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
         with closing(connect()) as db:
             if url.path == "/api/archive-stats":
                 self.send_json(200, archive_stats(db))
+                return
+            if url.path == "/api/snapshot-compare":
+                params = parse_qs(url.query)
+                ids = [params.get(side, [""])[0] for side in ("left", "right")]
+                if ids[0] == ids[1] or not all(re.fullmatch(r"\d{1,15}", item) for item in ids):
+                    self.send_json(400, {"error": "Select two different snapshots."})
+                    return
+                try:
+                    self.send_json(200, compare_snapshots(db, *map(int, ids)))
+                except ValueError as error:
+                    self.send_json(400, {"error": str(error)})
                 return
             if url.path == "/api/archive.zip":
                 with tempfile.TemporaryDirectory(dir=DATA) as directory:

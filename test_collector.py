@@ -78,6 +78,12 @@ class CollectorTests(unittest.TestCase):
                 self.assertEqual(server.sensor_signal_history(db, "A", addr, 2437), [])
                 other = server.sensor_signal_history(db, "B", addr, 2412)
                 self.assertNotEqual(history[0]["snapshot_id"], other[0]["snapshot_id"])
+                compared = server.compare_snapshots(db, history[0]["snapshot_id"], other[0]["snapshot_id"])
+                self.assertEqual(compared["overlap"], 1)
+                self.assertEqual(compared["left"]["radios"], {"WIFI": 1})
+                self.assertEqual(compared["left"]["location_points"], 1)
+                self.assertEqual(compared["right"]["categories"], {"Unknown": 1})
+                self.assertEqual(compared["strongest_shared"][0]["left_rssi"], -63)
                 self.assertTrue(server.write_archive(db, Path(directory)).is_file())
             with closing(sensors.connect(Path(directory))) as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM sensor_jobs").fetchone()[0], 0)

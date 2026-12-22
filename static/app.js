@@ -404,6 +404,7 @@ function report(error) { byId("import-status").textContent = error.message; }
 async function refresh(preferred) {
   const [items, stats] = await Promise.all([request("/api/snapshots"), request("/api/archive-stats")]);
   snapshots = items;
+  document.dispatchEvent(new Event("archive-snapshots-changed"));
   const receiver = byId("archive-map-sensor");
   const previous = receiver.value;
   const sources = new Map(snapshots.map((item) => [
