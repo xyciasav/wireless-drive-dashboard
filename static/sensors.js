@@ -4,12 +4,34 @@
   const select = byId("sensor-select");
   const actions = byId("sensor-actions");
   const message = byId("sensor-message");
+  const overview = byId("sensor-overview");
   let token = "";
   let sensors = [];
   let latest = null;
 
   const defaults = { name: "RF-Sensor-01", type: "mikrotik", host: "10.0.0.140",
     protocol: "api", port: 8728, username: "rf-collector", interface: "wlan1", duration: 5, interval: 60 };
+
+  async function refreshOverview() {
+    try {
+      const entries = await request("/api/sensor-status");
+      overview.replaceChildren();
+      if (!entries.length) make("p", "No sensors configured.", overview);
+      for (const sensor of entries) {
+        const detail = [sensor.model, sensor.state, sensor.collection_status];
+        if (sensor.last_scan) detail.push(`Last scan ${new Date(sensor.last_scan).toLocaleString()}`);
+        if (sensor.observations != null) detail.push(`${sensor.observations} observation rows`);
+        const row = make("p", undefined, overview);
+        make("strong", sensor.name, row);
+        row.append(" · " + detail.filter(Boolean).join(" · "));
+      }
+    } catch {
+      overview.textContent = "Sensor status is temporarily unavailable.";
+    }
+  }
+
+  refreshOverview();
+  window.setInterval(() => { if (!document.hidden) refreshOverview(); }, 15000);
 
   function call(data) {
     const headers = { Authorization: "Bearer " + token };
@@ -91,6 +113,7 @@
     message.textContent = "Working…";
     try {
       message.textContent = await task();
+      await refreshOverview();
     } catch (error) {
       message.textContent = error.message;
     } finally {

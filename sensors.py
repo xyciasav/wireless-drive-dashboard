@@ -124,6 +124,25 @@ def list_sensors(db):
                 FROM sensors LEFT JOIN sensor_jobs ON sensor_jobs.sensor_id=sensors.id ORDER BY sensors.rowid""")]
 
 
+def status_overview(db):
+    overview = []
+    for sensor in list_sensors(db):
+        status = sensor["status"]
+        resources = status.get("checks", {}).get("resource", {}).get("rows", [])
+        overview.append({
+            "name": sensor["name"],
+            "type": sensor["type"],
+            "model": resources[0].get("board-name") if resources else None,
+            "state": "Connection test failed" if status.get("error") else
+                     "Connection verified" if status.get("last_connection") else "Awaiting connection test",
+            "collection_status": sensor["collection_status"],
+            "last_connection": status.get("last_connection"),
+            "last_scan": status.get("last_scan"),
+            "observations": status.get("observations"),
+        })
+    return overview
+
+
 def save(db, payload):
     sensor_id = payload.get("id")
     old = get(db, sensor_id) if sensor_id else None

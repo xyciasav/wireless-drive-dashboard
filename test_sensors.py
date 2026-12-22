@@ -30,6 +30,10 @@ class SensorTests(unittest.TestCase):
             self.assertNotIn("password", json.dumps(sensors.list_sensors(db)))
             first = sensors.get(db, sensor_id)["secret"]
             self.assertNotIn(b"test-only", first)
+            overview = sensors.status_overview(db)[0]
+            self.assertEqual(overview["name"], "Test sensor")
+            self.assertEqual(overview["state"], "Awaiting connection test")
+            self.assertTrue({"host", "username", "password", "secret", "status"}.isdisjoint(overview))
             sensors.save(db, dict(self.config, id=sensor_id, name="Renamed", password=""))
             self.assertEqual(sensors.get(db, sensor_id)["secret"], first)
 

@@ -676,6 +676,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if url.path == "/api/sensor-admin":
             self.sensor_request()
             return
+        if url.path == "/api/sensor-status":
+            with closing(sensors.connect(DATA)) as db:
+                self.send_json(200, sensors.status_overview(db))
+            return
         if url.path.startswith(("/api/team/v1/", "/api/team-admin/")):
             self.team_request(url.path, write=False)
             return
